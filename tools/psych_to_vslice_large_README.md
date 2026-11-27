@@ -28,7 +28,9 @@ pwsh -File .\tools\psych_to_vslice_large.ps1 `
 - BPM/time-signature changes, inline events и отдельные `events.json`.
 - Песенные `Inst`/`Voices` копируются в активные V-Slice `songs/<id>/`; изображения, звуки, музыка, шрифты, видео и шейдеры копируются в одноимённые активные asset-папки.
 - Остальные оригиналы сохраняются под `legacy-assets/`.
-- Создаётся скрытый Story Mode level, чтобы песни были доступны в Freeplay, и отчёт `conversion-report.json` со ссылками на использованные спецификации.
+- Создаётся скрытый Story Mode level, чтобы песни были доступны в Freeplay.
+- `conversion-report.json` содержит счётчики, предупреждения, неподдержанные файлы и ссылки на использованные спецификации.
+- `script-migration-report.json/.md` перечисляет каждый Lua/Haxe/HScript/shader файл, callbacks, найденные Psych API, imports и uniforms. Скрипты сохраняются, но несовместимые runtime API отмечаются для ручного порта.
 
 ## Что проверить вручную
 
