@@ -282,11 +282,14 @@ function Compress-Output([string]$Destination) {
         $archive=[IO.Compression.ZipArchive]::new($destinationStream,[IO.Compression.ZipArchiveMode]::Create,$false)
         try {
             $files=Get-ChildItem -LiteralPath $script:outputPath -Recurse -File
+            $fileIndex=0
             foreach($file in $files){
                 $relative=$file.FullName.Substring($script:outputPath.Length).TrimStart('\','/').Replace('\','/')
                 $entry=$archive.CreateEntry($relative,[IO.Compression.CompressionLevel]::NoCompression)
                 $source=[IO.File]::OpenRead($file.FullName)
                 try{$target=$entry.Open();try{$source.CopyTo($target,1048576)}finally{$target.Dispose()}}finally{$source.Dispose()}
+                $fileIndex++
+                if($fileIndex % 50 -eq 0 -or $fileIndex -eq $files.Count){Write-Progress -Activity 'Building output ZIP' -Status "$fileIndex / $($files.Count) files" -PercentComplete ([int](100*$fileIndex/[math]::Max(1,$files.Count)))}
             }
         } finally { $archive.Dispose() }
     } finally { $destinationStream.Dispose() }
@@ -302,11 +305,12 @@ if($PackageZip){
 }
 
 $zip=[IO.Compression.ZipFile]::OpenRead($inputPath)
+$script:timer=[Diagnostics.Stopwatch]::StartNew()
 $script:report=[ordered]@{
     tool='Psych Engine to V-Slice large archive converter'; version='1.0.0'; source=[IO.Path]::GetFileName($inputPath); sourceRoot='';
     sourceEngine='Psych Engine'; target='Friday Night Funkin V-Slice / Polymod';
     sources=@('https://github.com/ShadowMario/FNF-PsychEngine/blob/main/source/backend/Song.hx','https://github.com/ShadowMario/FNF-PsychEngine/blob/main/source/states/editors/content/VSlice.hx','https://github.com/MeguminBOT/FNF-PsychEngine/blob/master/source/backend/SongChart.hx','https://github.com/FunkinCrew/Funkin/blob/main/docs/FNFC-SPEC.md','https://github.com/FunkinCrew/Funkin/blob/main/source/funkin/data/story/level/LevelData.hx');
-    counts=[ordered]@{charts=0;notes=0;events=0;audioFiles=0;sourceFiles=0;standaloneEventFiles=0;standaloneEventsApplied=0;levels=1};
+    counts=[ordered]@{charts=0;notes=0;events=0;audioFiles=0;sourceFiles=0;standaloneEventFiles=0;standaloneEventsApplied=0;inputEntries=$zip.Entries.Count;inputBytes=(Get-Item -LiteralPath $inputPath).Length;levels=1};
     songs=[Collections.Generic.List[object]]::new(); warnings=[Collections.Generic.List[string]]::new(); unsupported=[Collections.Generic.List[object]]::new()
 }
 
@@ -314,6 +318,7 @@ try {
     $allEntries=@($zip.Entries | Where-Object { -not $_.FullName.EndsWith('/') })
     $rootMap=@{}
     $candidates=[Collections.Generic.List[object]]::new()
+    $scanIndex=0
     foreach($entry in $allEntries){
         foreach($candidate in (Get-RootCandidates $entry.FullName)){
             if($ModRootInZip){
@@ -325,7 +330,10 @@ try {
             $rootMap[$candidate.root]++
             $candidates.Add(@{entry=$entry;root=$candidate.root;relative=$candidate.relative})
         }
+        $scanIndex++
+        if($scanIndex % 2000 -eq 0 -or $scanIndex -eq $allEntries.Count){Write-Progress -Activity 'Scanning ZIP for Psych charts' -Status "$scanIndex / $($allEntries.Count) entries" -PercentComplete ([int](100*$scanIndex/[math]::Max(1,$allEntries.Count)))}
     }
+    Write-Progress -Activity 'Scanning ZIP for Psych charts' -Completed
     if($candidates.Count -eq 0){throw 'No Psych chart-like JSON paths were found. Set -ModRootInZip if the mod is nested in the archive.'}
     if(-not $ModRootInZip){
         $best=@($rootMap.GetEnumerator() | Sort-Object @{Expression={if($_.Key -match '(^|/)mods/'){1}else{0}};Descending=$true},@{Expression={$_.Value};Descending=$true})
@@ -337,6 +345,7 @@ try {
     [void](New-Item -ItemType Directory -Path $script:outputPath)
 
     $eventMap=@{}
+    $chartIndex=0
     foreach($candidate in $charts){
         if([IO.Path]::GetFileName($candidate.relative) -ine 'events.json'){continue}
         try{
@@ -348,10 +357,13 @@ try {
             $convertedEvents=@(Convert-EventList $eventList)
             $eventMap[$folder]=$convertedEvents
         }catch{$script:report.warnings.Add("Could not parse standalone event file $($candidate.relative): $($_.Exception.Message)")}
+        $chartIndex++
+        if($chartIndex % 100 -eq 0 -or $chartIndex -eq $charts.Count){Write-Progress -Activity 'Reading chart and event JSON' -Status "$chartIndex / $($charts.Count) candidates" -PercentComplete ([int](100*$chartIndex/[math]::Max(1,$charts.Count)))}
     }
     $script:report.counts.standaloneEventFiles=$eventMap.Count
 
     $songGroups=@{}
+    $chartIndex=0
     foreach($candidate in $charts){
         if([IO.Path]::GetFileName($candidate.relative) -ieq 'events.json'){continue}
         try{
@@ -384,7 +396,11 @@ try {
             foreach($warning in $converted.warnings){$script:report.warnings.Add("$songId ($difficulty): $warning")}
             $script:report.songs.Add(@{song=$songId;difficulty=$difficulty;format=$shape.format;notes=@($converted.notes).Count;events=@($converted.events).Count;source=$candidate.relative})
         }catch{$script:report.warnings.Add("Could not convert $($candidate.relative): $($_.Exception.Message)")}
+        $chartIndex++
+        if($chartIndex % 100 -eq 0 -or $chartIndex -eq $charts.Count){Write-Progress -Activity 'Converting Psych charts' -Status "$chartIndex / $($charts.Count) candidates" -PercentComplete ([int](100*$chartIndex/[math]::Max(1,$charts.Count)))}
     }
+    Write-Progress -Activity 'Reading chart and event JSON' -Completed
+    Write-Progress -Activity 'Converting Psych charts' -Completed
     if($songGroups.Count -eq 0){throw 'Chart-like JSON paths were found, but no valid Psych charts could be read.'}
 
     foreach($group in $songGroups.Values){
@@ -407,15 +423,22 @@ try {
     }
 
     if(-not $SkipLegacyAssets){
+        $copyIndex=0
         foreach($entry in $allEntries){
             $name=$entry.FullName.Replace('\','/')
-            if(-not $name.StartsWith($script:rootPrefix,[StringComparison]::OrdinalIgnoreCase)){continue}
-            $relative=$name.Substring($script:rootPrefix.Length)
-            $safe=Get-SafeRelativePath $relative
-            if(-not $safe){$script:report.warnings.Add("Skipped unsafe source path: $relative");continue}
-            if($safe -match '\.(lua|hx|hscript|frag|vert)$'){$script:report.unsupported.Add(@{file=$safe;reason='Source-only; Psych scripts do not run as V-Slice scripts.'})}
-            if(Copy-EntryToFile $entry "legacy-assets/$safe"){$script:report.counts.sourceFiles++}
+            if($name.StartsWith($script:rootPrefix,[StringComparison]::OrdinalIgnoreCase)){
+                $relative=$name.Substring($script:rootPrefix.Length)
+                $safe=Get-SafeRelativePath $relative
+                if(-not $safe){$script:report.warnings.Add("Skipped unsafe source path: $relative")}
+                else{
+                    if($safe -match '\.(lua|hx|hscript|frag|vert)$'){$script:report.unsupported.Add(@{file=$safe;reason='Source-only; Psych scripts do not run as V-Slice scripts.'})}
+                    if(Copy-EntryToFile $entry "legacy-assets/$safe"){$script:report.counts.sourceFiles++}
+                }
+            }
+            $copyIndex++
+            if($copyIndex % 200 -eq 0 -or $copyIndex -eq $allEntries.Count){Write-Progress -Activity 'Copying source files to legacy-assets' -Status "$copyIndex / $($allEntries.Count) entries scanned" -PercentComplete ([int](100*$copyIndex/[math]::Max(1,$allEntries.Count)))}
         }
+        Write-Progress -Activity 'Copying source files to legacy-assets' -Completed
     }else{$script:report.warnings.Add('Legacy source archive copy was disabled with -SkipLegacyAssets.')}
 
     # Hidden levels make converted songs discoverable in Freeplay; LevelData requires a non-empty titleAsset.
@@ -437,7 +460,9 @@ The generated `data/levels/converted-songs.json` is hidden from Story Mode and l
 The source mod is preserved under `legacy-assets/` unless `-SkipLegacyAssets` was set.
 "@
     [IO.File]::WriteAllText((Join-Path $script:outputPath 'README-conversion.md'),$readme,[Text.UTF8Encoding]::new($false))
-    if($PackageZip){Compress-Output ([IO.Path]::GetFullPath($PackageZip))}
+    if($PackageZip){Compress-Output ([IO.Path]::GetFullPath($PackageZip));Write-Progress -Activity 'Building output ZIP' -Completed}
+    $script:timer.Stop()
+    Write-Progress -Activity 'Converting Psych mod' -Completed
     Write-Output (ConvertTo-Json -InputObject $script:report.counts -Compress)
 } finally { $zip.Dispose() }
 
