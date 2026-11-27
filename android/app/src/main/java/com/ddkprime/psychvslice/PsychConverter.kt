@@ -149,8 +149,31 @@ internal object PsychConverter {
             val beats = sec.optDouble("sectionBeats", sec.optDouble("lengthInSteps", 16.0) / 4.0).takeIf { it > 0 } ?: 4.0
             sectionTime += 60000.0 / currentBpm * beats
         }
-        if (song.has("strumLines") || song.has("strumlines") || song.has("noteData")) {
-            issues += Issue("MODERN_CHART_REVIEW", "$source: найден современный формат Psych; авторазбор требует проверки дорожек/флагов.", "Сверьте стороны игрока, число клавиш, типы нот и флаги GF/alt animation в итоговом чарте.")
+        val lines = song.optJSONArray("strumLines") ?: song.optJSONArray("strumlines")
+        val flat = song.optJSONArray("notes") ?: song.optJSONArray("noteData")
+        if (lines != null && flat != null) {
+            for (i in 0 until flat.length()) {
+                val note = flat.optJSONObject(i) ?: continue
+                val lineIndex = note.optInt("s", note.optInt("strumLine", 0))
+                val line = lines.optJSONObject(lineIndex) ?: JSONObject()
+                val lineType = line.opt("type")
+                val player = if (lineType is Number) lineType.toInt() == 1 else line.optBoolean("isPlayer", false)
+                val lane = note.optInt("d", note.optInt("data", note.optInt("direction", 0)))
+                val row = JSONObject().put("t", note.optDouble("t", note.optDouble("time", 0.0)))
+                    .put("d", ((lane % 4 + 4) % 4) + if (player) 0 else 4)
+                val sustain = note.optDouble("l", note.optDouble("length", note.optDouble("sLen", 0.0)))
+                if (sustain > 0) row.put("l", sustain)
+                val kind = note.optString("k", note.optString("type", ""))
+                if (kind.isNotBlank() && kind != "normal") row.put("k", kind)
+                if (note.optBoolean("g") && note.optBoolean("a")) issues += Issue("GF_ALT_FLAGS", "$source: нота одновременно отмечена GF и alt animation.", "Проверьте вручную; V-Slice получил тип ноты GF Sing.")
+                else if (note.optBoolean("g")) row.put("k", "GF Sing")
+                else if (note.optBoolean("a") && kind.isBlank()) row.put("k", "Alt Animation")
+                notes.put(row)
+                if (line.optInt("keyCount", 4) > 4) issues += Issue("KEYCOUNT_OVER_4", "$source: strumLine содержит больше четырёх клавиш.", "Проверьте перенос дорожек: текущая схема сводит её к четырём направлениям.")
+                if (lineIndex > 1) issues += Issue("EXTRA_STRUMLINE", "$source: дополнительные strumLines сведены к стороне соперника.", "Настройте дополнительную линию вручную в V-Slice.")
+            }
+        } else if (lines != null || song.has("noteData")) {
+            issues += Issue("MODERN_CHART_UNRECOGNIZED", "$source: современный формат найден, но схема нот не распознана.", "Проверьте поля strumLines/notes в исходном JSON и сообщите их в отчёте.")
         }
         if (notes.length() == 0) issues += Issue("EMPTY_CHART", "$source: не извлечено ни одной ноты.", "Проверьте структуру секций или современный формат strumLines.")
         return JSONObject().put("version", "2.2.4").put("scrollSpeed", song.optDouble("speed", 1.0))
