@@ -15,7 +15,7 @@ pwsh -File .\tools\psych_to_vslice_large.ps1 `
   -PackageZip "C:\Mods\large-psych-vslice.zip"
 ```
 
-The root is detected automatically. For a ZIP with multiple mods or a full game build, choose the internal folder with `-ModRootInZip "mods/my-mod"`. Original files are retained in `legacy-assets/` by default; use `-SkipLegacyAssets` to reduce disk use. The converter handles legacy Psych sections, Psych 1.x strumlines, recognizable Psych v2 flat notes, standalone events, timing changes, and audio mapping. Images, sounds, music, fonts, videos, and shaders are copied into active asset paths. It creates a hidden Freeplay level and reports unsupported behavior; character/stage/week JSON and custom scripts need manual porting. Lua/HScript, custom mechanics, and characters/stages still need manual V-Slice porting.
+The root is detected automatically. For a ZIP with multiple mods or a full game build, choose the internal folder with `-ModRootInZip "mods/my-mod"`. Original files are retained in `legacy-assets/` by default; use `-SkipLegacyAssets` to reduce disk use. The converter handles legacy Psych sections, Psych 1.x strumlines, recognizable Psych v2 flat notes, standalone events, timing changes, and audio mapping. Images, sounds, music, fonts, videos, and shaders are copied into active asset paths. It creates a hidden Freeplay level and reports unsupported behavior. The output includes `script-migration-report.json/.md` with per-file callbacks, Psych API calls, imports, and shader uniforms. Character/stage/week JSON, custom note behavior, Lua/Haxe logic, and shader attachment still need a manual V-Slice port.
 
 See [large Psych converter instructions](https://github.com/ddkprime7355/fnf/blob/main/tools/psych_to_vslice_large_README.md).
 
