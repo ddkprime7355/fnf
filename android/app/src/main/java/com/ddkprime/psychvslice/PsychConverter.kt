@@ -25,7 +25,6 @@ internal object PsychConverter {
             ZipFile(temp).use { zip ->
                 val entries = zip.entries().asSequence().toList()
                 val charts = entries.filter { isChartCandidate(it.name) }
-                if (charts.isEmpty()) issues += Issue("NO_CHARTS", "Не найдены распознаваемые JSON-чарты Psych Engine.", "Проверьте, что ZIP содержит папку data/<song>/<difficulty>.json и является модом Psych Engine.")
                 for ((i, entry) in charts.withIndex()) {
                     progress("Анализ чарта ${i + 1}/${charts.size}: ${entry.name}")
                     try {
@@ -36,6 +35,7 @@ internal object PsychConverter {
                             continue
                         }
                         val song = root.optJSONObject("song") ?: root.optJSONObject("metadata")?.let { meta -> JSONObject(raw).apply { keysOf(meta).forEach { put(it, meta.opt(it)) } } } ?: root
+                        if (!looksLikePsychChart(root, song)) continue
                         val chart = convertChart(song, entry.name)
                         val id = safeId(song.optString("song").ifBlank { File(entry.name).parentFile?.name ?: "converted-song" })
                         val difficulty = difficulty(entry.name, song)
@@ -46,6 +46,7 @@ internal object PsychConverter {
                         issues += Issue("INVALID_CHART", "${entry.name}: ${e.message ?: "не удалось разобрать JSON"}", "Откройте исходный JSON и исправьте формат или синтаксическую ошибку.")
                     }
                 }
+                if (chartSource.isEmpty()) issues += Issue("NO_CHARTS", "JSON-файлы найдены, но их содержимое не соответствует распознанным чартам Psych Engine.", "Поддерживаются legacy-секции notes/sectionNotes и Psych strumLines. Если мод использует другую схему, приложите ZIP или JSON чарта для добавления формата.")
                 if (entries.any { it.name.contains("mods/") && (it.name.endsWith(".lua") || it.name.endsWith(".hx")) })
                     issues += Issue("SCRIPT_NOT_CONVERTED", "Найдены Lua/Haxe-скрипты. Они не запускаются в V-Slice автоматически.", "Перепишите каждую механику под API V-Slice/HScript; исходники оставлены в legacy-assets.")
                 val chartNames = chartSource.toSet()
@@ -106,9 +107,29 @@ internal object PsychConverter {
     }
 
     private fun isChartCandidate(path: String): Boolean {
-        val p = path.lowercase()
-        return p.endsWith(".json") && (p.contains("/data/songs/") || p.startsWith("data/songs/") || p.contains("/songs/") && p.contains("/charts/")) &&
-            !p.contains("/weeks/") && !p.contains("/characters/") && !p.contains("/stages/")
+        val p = path.replace('\\\\', '/').lowercase()
+        if (!p.endsWith(".json") || p.substringAfterLast('/') == "events.json") return false
+        val parts = p.split('/')
+        if (parts.any { it in setOf("weeks", "characters", "stages", "levels", "images", "data-characters") }) return false
+        return parts.contains("data") || parts.contains("charts") || p.contains("/charts/")
+    }
+
+    private fun looksLikePsychChart(root: JSONObject, song: JSONObject): Boolean {
+        if (root.has("chartVersion")) return false
+        val sections = song.optJSONArray("notes") ?: song.optJSONArray("sections")
+        if (sections != null) for (i in 0 until sections.length()) {
+            val section = sections.optJSONObject(i) ?: continue
+            if (section.has("sectionNotes") || section.has("mustHitSection") || section.has("sectionBeats")) return true
+        }
+        val lines = song.optJSONArray("strumLines") ?: song.optJSONArray("strumlines")
+        if (lines != null) {
+            val notes = song.optJSONArray("notes") ?: song.optJSONArray("noteData")
+            if (notes != null && notes.length() > 0) return true
+            if ((0 until lines.length()).any { lines.optJSONObject(it)?.optJSONArray("notes")?.length() ?: 0 > 0 }) return true
+        }
+        val flat = song.optJSONArray("noteData")
+        if (flat != null && flat.length() > 0) return true
+        return false
     }
 
     private fun convertChart(song: JSONObject, source: String): JSONObject {
