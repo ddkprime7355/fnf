@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '2.0.0';
+  const VERSION = '2.1.0';
   const $ = (selector) => document.querySelector(selector);
   const input = $('#archive');
   const run = $('#go');
@@ -23,23 +23,26 @@
 
   function parseChart(doc) {
     if (!doc || typeof doc !== 'object') return null;
-    const song = doc.song && typeof doc.song === 'object' ? doc.song : doc;
+    const song = doc.metadata && typeof doc.metadata === 'object' ? { ...doc.metadata, ...doc } : (doc.song && typeof doc.song === 'object' ? doc.song : doc);
     if (Array.isArray(song.notes) && song.notes.some((s) => s && Array.isArray(s.sectionNotes))) return { song, format: 'legacy' };
     if (Array.isArray(song.sections) && song.sections.some((s) => s && (Array.isArray(s.sectionNotes) || Array.isArray(s.notes)))) return { song, format: 'sections' };
-    if (Array.isArray(song.strumLines) || Array.isArray(song.noteData) || Array.isArray(song.notes)) return { song, format: 'modern' };
+    if (Array.isArray(song.strumLines) || Array.isArray(song.strumlines) || Array.isArray(song.noteData) || Array.isArray(song.notes)) return { song, format: 'modern' };
     return null;
   }
 
   function eventsFrom(source) {
     const result = [];
+    const valuesOf = (values) => Array.isArray(values)
+      ? { value1: values[0] ?? '', value2: values[1] ?? '' }
+      : (values && typeof values === 'object' ? values : { value1: values ?? '', value2: '' });
     for (const event of source || []) {
       if (Array.isArray(event)) {
         const time = num(event[0]);
         for (const item of (Array.isArray(event[1]) ? event[1] : [])) {
-          if (Array.isArray(item) && item.length) result.push({ t: time, e: text(item[0]), v: { value1: item[1] ?? '', value2: item[2] ?? '' } });
+          if (Array.isArray(item) && item.length) result.push({ t: time, e: text(item[0]), v: { value1: text(item[1]), value2: text(item[2]) } });
         }
       } else if (event && typeof event === 'object') {
-        result.push({ t: num(event.t ?? event.time), e: text(event.e ?? event.name), v: event.v ?? event.values ?? {} });
+        result.push({ t: num(event.t ?? event.time), e: text(event.e ?? event.name), v: valuesOf(event.v ?? event.values) });
       }
     }
     return result.sort((a, b) => a.t - b.t);
@@ -49,31 +52,83 @@
     const notes = [];
     const changes = [{ t: 0, bpm: num(song.bpm, 100) || 100, n: 4, d: 4, bt: [4, 4, 4, 4] }];
     const warnings = [];
+    const events = eventsFrom(song.events);
+    const typeNames = ['', 'Alt Animation', 'Hey!', 'Hurt Note', 'GF Sing', 'No Animation'];
+    const noteKind = (value) => typeof value === 'number' ? text(song.noteTypes?.[value] ?? typeNames[value], '') : text(value, '');
+    const signature = Array.isArray(song.timeSignature) ? song.timeSignature : [4, 4];
+    changes[0].n = Math.max(1, num(signature[0], 4));
+    changes[0].d = Math.max(1, num(signature[1], 4));
+    const addNote = (time, laneValue, player, length, kind) => {
+      const lane = Math.trunc(num(laneValue));
+      notes.push({ t: num(time), d: ((lane % 4) + 4) % 4 + (player ? 0 : 4), ...(num(length) > 0 ? { l: num(length) } : {}), ...(noteKind(kind) && noteKind(kind) !== 'normal' ? { k: noteKind(kind) } : {}) });
+    };
     if (format === 'legacy' || format === 'sections') {
       let sectionTime = 0;
       let currentBpm = num(song.bpm, 100) || 100;
-      for (const section of (song.notes || song.sections || [])) {
+      let lastMustHit = false;
+      const sections = song.notes || song.sections || [];
+      for (const section of sections) {
         if (!section || typeof section !== 'object') continue;
         if (section.changeBPM && num(section.bpm) > 0) {
           currentBpm = num(section.bpm);
           changes.push({ t: sectionTime, bpm: currentBpm, n: 4, d: 4, bt: [4, 4, 4, 4] });
         }
+        const sectionBeats = num(section.sectionBeats ?? section.beats, num(section.lengthInSteps, 16) / 4) || 4;
+        const denominator = Math.max(1, num(section.sectionDenominator ?? section.denominator, 4));
+        if (section.changeTimeSignature || denominator !== 4) changes.push({ t: sectionTime, bpm: currentBpm, n: Math.round(sectionBeats), d: denominator, bt: [4, 4, 4, 4] });
+        if (!!section.mustHitSection !== lastMustHit) {
+          events.push({ t: sectionTime, e: 'FocusCamera', v: { char: section.mustHitSection ? 0 : 1 } });
+          lastMustHit = !!section.mustHitSection;
+        }
         for (const note of (section.sectionNotes || section.notes || [])) {
           if (Array.isArray(note) && note.length >= 2) {
             const lane = Math.trunc(num(note[1]));
+            // Psych stores legacy events as notes with a negative lane; Song.convert moves them to events.
+            if (lane < 0) {
+              events.push({ t: num(note[0]), e: text(note[2]), v: { value1: text(note[3]), value2: text(note[4]) } });
+              continue;
+            }
             const player = lane >= 4 ? !section.mustHitSection : !!section.mustHitSection;
-            notes.push({ t: num(note[0]), d: ((lane % 4) + 4) % 4 + (player ? 0 : 4), l: Math.max(0, num(note[2])), k: text(note[3]), p: [] });
+            addNote(note[0], lane, player, note[2], note[3]);
           } else if (note && typeof note === 'object') {
-            const lane = Math.trunc(num(note.data ?? note.id ?? note.direction));
+            const lane = Math.trunc(num(note.data ?? note.id ?? note.direction ?? note.d));
             const player = note.mustHit ?? note.isPlayer ?? section.mustHitSection ?? true;
-            notes.push({ t: num(note.time ?? note.t), d: ((lane % 4) + 4) % 4 + (player ? 0 : 4), l: Math.max(0, num(note.length ?? note.sLen)), k: text(note.type ?? note.kind), p: [] });
+            addNote(note.time ?? note.t, lane, player, note.length ?? note.sLen ?? note.l, note.type ?? note.kind ?? note.k);
           }
         }
-        const stepCount = num(section.lengthInSteps, 16) || 16;
-        sectionTime += 60000 / currentBpm * stepCount / 4;
+        sectionTime += 60000 / currentBpm * sectionBeats * (4 / denominator);
       }
-    } else if (Array.isArray(song.strumLines)) {
-      for (const [lineIndex, line] of song.strumLines.entries()) {
+    } else if (Array.isArray(song.strumLines) || Array.isArray(song.strumlines)) {
+      const lines = song.strumLines || song.strumlines;
+      // psych_v2 stores absolute notes separately and points each note at a strumline via `s`.
+      const flatNotes = Array.isArray(song.notes) && song.notes.some((note) => note && typeof note === 'object' && ('s' in note || 'strumLine' in note));
+      if (flatNotes) {
+        for (const note of song.notes) {
+          const line = lines[Math.trunc(num(note.s ?? note.strumLine))] || {};
+          const player = num(line.type, -1) === 1 || (line.type == null && line.isPlayer === true);
+          if (num(note.s ?? note.strumLine) > 1) warnings.push('В чарте есть ноты на дополнительной линии; V-Slice получает их как сторону противника.');
+          let kind = note.k ?? note.type;
+          if (note.g === true && !kind) kind = 'GF Sing';
+          else if (note.a === true && !kind) kind = 'Alt Animation';
+          if (note.g === true && note.a === true && !note.k) warnings.push('Одна нота помечена и GF Sing, и Alt Animation; сохранён только GF Sing.');
+          addNote(note.t ?? note.time, note.d ?? note.data, player, note.l ?? note.length, kind);
+        }
+        let sectionTime = 0;
+        let currentBpm = num(song.bpm, 100) || 100;
+        for (const section of song.sections || []) {
+          const bpm = num(section.bpm, currentBpm) || currentBpm;
+          const bpmChanged = !!section.changeBPM || Math.abs(bpm - currentBpm) > 0.0001;
+          if (bpmChanged) currentBpm = bpm;
+          const timeSignature = Array.isArray(section.timeSignature) ? section.timeSignature : [];
+          const beats = num(section.beats ?? timeSignature[0], 4) || 4;
+          const denominator = Math.max(1, num(section.denominator ?? timeSignature[1], 4));
+          if (bpmChanged || section.changeTimeSignature || denominator !== 4 || beats !== 4) {
+            changes.push({ t: sectionTime, bpm: currentBpm, n: Math.round(beats), d: Math.round(denominator), bt: [4, 4, 4, 4] });
+          }
+          sectionTime += 60000 / currentBpm * beats * (4 / denominator);
+          if (section.changeSpeed || section.changeScrollVelocity || section.changeKeyCount) warnings.push('Секция содержит изменение скорости прокрутки или числа клавиш; V-Slice не имеет прямого поля для переноса, проверьте вручную.');
+        }
+      } else for (const [lineIndex, line] of lines.entries()) {
         if (!line) continue;
         const role = text(line.type ?? line.position ?? line.role).toLowerCase();
         const player = ['player', 'boyfriend', 'bf', '1'].includes(role) || num(line.type, -1) === 1;
@@ -82,7 +137,7 @@
         for (const note of line.notes || []) {
           if (!note || typeof note !== 'object') continue;
           const lane = Math.trunc(num(note.id ?? note.data ?? note.direction));
-          notes.push({ t: num(note.time ?? note.t), d: ((lane % 4) + 4) % 4 + (player ? 0 : 4), l: Math.max(0, num(note.sLen ?? note.length)), k: text(note.type ?? note.kind), p: [] });
+          addNote(note.time ?? note.t, lane, player, note.sLen ?? note.length, note.type ?? note.kind);
         }
       }
     } else {
@@ -90,23 +145,32 @@
         if (Array.isArray(note) && note.length >= 2) {
           const lane = Math.trunc(num(note[1]));
           const player = lane >= 4 ? true : (note.mustHit ?? note.isPlayer ?? true);
-          notes.push({ t: num(note[0]), d: ((lane % 4) + 4) % 4 + (player ? 0 : 4), l: Math.max(0, num(note[2])), k: text(note[3]), p: [] });
+          addNote(note[0], lane, player, note[2], note[3]);
         } else if (note && typeof note === 'object') {
-          const lane = Math.trunc(num(note.data ?? note.direction ?? note.id));
+          const lane = Math.trunc(num(note.data ?? note.direction ?? note.id ?? note.d));
           const player = note.mustHit ?? note.isPlayer ?? true;
-          notes.push({ t: num(note.time ?? note.t), d: ((lane % 4) + 4) % 4 + (player ? 0 : 4), l: Math.max(0, num(note.length ?? note.sLen)), k: text(note.type ?? note.kind), p: [] });
+          addNote(note.time ?? note.t, lane, player, note.length ?? note.sLen ?? note.l, note.type ?? note.kind ?? note.k);
         }
       }
     }
-    if (song.noteTypes?.length) warnings.push('Обнаружены пользовательские типы нот: названия сохранены, их поведение требует ручного переноса.');
+    if (song.noteTypes?.length) warnings.push('Обнаружены пользовательские типы нот: название сохранено, обработчик типа нужно перенести вручную.');
+    const remainingEvents = [];
+    for (const event of events) {
+      if (event.e === 'BPM Change' && num(event.v?.value1) > 0) {
+        changes.push({ t: event.t, bpm: num(event.v.value1), n: 4, d: 4, bt: [4, 4, 4, 4] });
+      } else remainingEvents.push(event);
+    }
+    changes.sort((a, b) => a.t - b.t);
+    const changeMap = new Map();
+    for (const change of changes) changeMap.set(change.t, { ...(changeMap.get(change.t) || {}), ...change });
+    const uniqueChanges = [...changeMap.values()].sort((a, b) => a.t - b.t);
     return {
-      notes: notes.sort((a, b) => a.t - b.t), events: eventsFrom(song.events), changes,
+      notes: notes.sort((a, b) => a.t - b.t), events: remainingEvents.sort((a, b) => a.t - b.t), changes: uniqueChanges,
       speed: num(song.speed, 1) || 1, bpm: changes[0].bpm, warnings
     };
   }
 
   function difficultyOf(path, song) {
-    const standard = ['easy', 'normal', 'hard', 'erect', 'nightmare'];
     const candidates = [baseName(path), path.split('/').slice(-2, -1)[0] || ''];
     for (const candidate of candidates) {
       const lower = candidate.toLowerCase().replace(/_/g, '-');
@@ -119,7 +183,7 @@
     const tail = stem.split('-').pop();
     if (tail && !['json', 'chart', 'notes'].includes(tail.toLowerCase()) && stem.includes('-')) return clean(tail);
     if (Array.isArray(song.difficulties) && song.difficulties.length === 1) return clean(song.difficulties[0]);
-    return standard.includes('normal') ? 'normal' : 'normal';
+    return 'normal';
   }
 
   function songIdOf(path, song) {
@@ -133,11 +197,20 @@
 
   function metadataFor(record, id) {
     const song = record.song;
+    const lines = song.strumLines || song.strumlines || [];
+    const lineCharacter = (predicate) => {
+      const line = lines.find(predicate);
+      return line?.characters?.[0] || line?.character || '';
+    };
+    const player = text(song.player1 || lineCharacter((line) => num(line.type, -1) === 1 || (line.type == null && line.isPlayer === true)), 'bf');
+    const opponent = text(song.player2 || lineCharacter((line) => num(line.type, -1) === 0 || (line.type == null && line.isPlayer === false)), 'dad');
+    const girlfriend = text(song.gfVersion || lineCharacter((line) => /gf|girlfriend/i.test(`${text(line.position)} ${text(line.id)}`)), 'gf');
     return {
       version: '2.2.4', songName: text(song.songName || song.song, id), artist: text(song.artist, 'Unknown'), charter: text(song.charter, 'Unknown'),
       playData: {
         songVariations: [], difficulties: Object.keys(record.charts),
-        characters: { player: text(song.player1, 'bf'), opponent: text(song.player2, 'dad'), girlfriend: text(song.gfVersion, 'gf'), instrumental: '', altInstrumentals: [], opponentVocals: [], playerVocals: [] },
+        // Leave vocal ID lists out so V-Slice can resolve character-specific files or fall back to Voices.ogg.
+        characters: { player, opponent, girlfriend, instrumental: '', altInstrumentals: [] },
         stage: text(song.stage, 'mainStage'), noteStyle: 'funkin', ratings: {}, album: null, previewStart: 0, previewEnd: 15000
       },
       offsets: { instrumental: 0, altInstrumentals: {}, vocals: {}, altVocals: {} }, looped: false,
@@ -170,13 +243,20 @@
         throw new Error('Этот архив слишком велик для надёжной обработки в мобильном браузере. Используйте настольную инструкцию из README репозитория.');
       }
       const charts = [];
+      const standaloneEvents = [];
       let checked = 0;
       for (const file of files) {
         if (!file.name.toLowerCase().endsWith('.json') || file._data?.uncompressedSize > 32 * 1024 * 1024) continue;
         try {
           const doc = JSON.parse(await file.async('string'));
+          if (baseName(file.name).toLowerCase() === 'events') {
+            const eventList = doc?.song?.events || doc?.events || [];
+            if (Array.isArray(eventList)) standaloneEvents.push({ folder: file.name.split('/').slice(0, -1).join('/').toLowerCase(), events: eventsFrom(eventList), source: file.name });
+            checked++;
+            continue;
+          }
           const parsed = parseChart(doc);
-          if (parsed && !/(^|\/)events\.json$/i.test(file.name)) charts.push({ file, ...parsed });
+          if (parsed) charts.push({ file, ...parsed });
         } catch { /* Non-JSON files with a .json suffix are kept in legacy-assets. */ }
         checked++;
         if (checked % 30 === 0) setStatus(`Ищу чарты… (${checked} JSON)`, Math.min(20, Math.round(checked / Math.max(1, files.length) * 20)));
@@ -184,20 +264,41 @@
       if (!charts.length) throw new Error('Psych-чарты не найдены. ZIP должен содержать JSON-чарты Psych Engine, не вложенный ZIP.');
 
       const songs = new Map();
-      const report = { tool: 'Psych-to-V-Slice mobile converter', version: VERSION, source: selected.name, counts: { charts: 0, notes: 0, events: 0 }, songs: [], warnings: [], unsupported: [] };
+      const report = {
+        tool: 'Psych-to-V-Slice mobile converter', version: VERSION, source: selected.name,
+        sources: [
+          'https://github.com/ShadowMario/FNF-PsychEngine/blob/main/source/backend/Song.hx',
+          'https://github.com/ShadowMario/FNF-PsychEngine/blob/main/source/states/editors/content/VSlice.hx',
+          'https://github.com/MeguminBOT/FNF-PsychEngine/blob/master/source/backend/SongChart.hx',
+          'https://github.com/FunkinCrew/Funkin/blob/main/docs/FNFC-SPEC.md',
+          'https://funkincrew.github.io/funkin-modding-docs/02-custom-songs-and-custom-levels/02-03-adding-a-custom-level.html'
+        ],
+        counts: { charts: 0, notes: 0, events: 0, audioFiles: 0, levels: 1 }, songs: [], warnings: [], unsupported: []
+      };
       for (const item of charts) {
         const id = songIdOf(item.file.name, item.song);
         const diff = difficultyOf(item.file.name, item.song);
         const converted = convertChart(item.song, item.format, diff);
+        const folder = item.file.name.split('/').slice(0, -1).join('/').toLowerCase();
+        const separate = standaloneEvents.filter((entry) => entry.folder === folder).flatMap((entry) => entry.events);
+        if (separate.length) {
+          const merged = [...converted.events, ...separate];
+          converted.events = merged.filter((event, index) => merged.findIndex((other) => other.t === event.t && other.e === event.e && JSON.stringify(other.v) === JSON.stringify(event.v)) === index).sort((a, b) => a.t - b.t);
+        }
         let record = songs.get(id);
         if (!record) {
           record = { id, song: item.song, charts: {}, events: [], changes: converted.changes, sourceDirs: new Set(), sources: [] };
           songs.set(id, record);
         }
-        if (record.charts[diff]) report.warnings.push(`${id}: сложность ${diff} найдена в нескольких файлах; данные объединены.`);
+        const hasPriorCharts = Object.keys(record.charts).length > 0;
+        if (Object.prototype.hasOwnProperty.call(record.charts, diff)) report.warnings.push(`${id}: сложность ${diff} найдена в нескольких файлах; последнее обнаружение заменит предыдущее.`);
+        if (hasPriorCharts && JSON.stringify(record.changes) !== JSON.stringify(converted.changes)) report.warnings.push(`${id}: BPM/time signature отличаются между сложностями, но V-Slice хранит их в общих метаданных; сверяйте каждую сложность отдельно.`);
+        if (!hasPriorCharts) record.changes = converted.changes;
         record.charts[diff] = converted.notes;
-        if (converted.events.length) record.events = converted.events;
-        record.changes = converted.changes;
+        if (converted.events.length) {
+          const mergedEvents = [...record.events, ...converted.events];
+          record.events = mergedEvents.filter((event, index) => mergedEvents.findIndex((other) => other.t === event.t && other.e === event.e && JSON.stringify(other.v) === JSON.stringify(event.v)) === index).sort((a, b) => a.t - b.t);
+        }
         record.sources.push(item.file.name);
         const parts = item.file.name.split('/');
         const songFolder = parts.findIndex((part) => part.toLowerCase() === 'songs');
@@ -212,8 +313,9 @@
       const output = new JSZip();
       for (const record of songs.values()) {
         const stem = `data/songs/${record.id}/${record.id}`;
-        output.file(`${stem}-chart.json`, json({ version: '2.0.0', scrollSpeed: { default: num(record.song.speed, 1) || 1 }, notes: record.charts, events: record.events, generatedBy: `Psych-to-V-Slice ${VERSION}` }));
+        output.file(`${stem}-chart.json`, json({ version: '2.0.0', scrollSpeed: { default: num(record.song.speed ?? record.song.scrollSpeed, 1) || 1 }, notes: record.charts, events: record.events, generatedBy: `Psych-to-V-Slice ${VERSION}` }));
         output.file(`${stem}-metadata.json`, json(metadataFor(record, record.id)));
+        let hasInstrumental = false;
         for (const file of files) {
           const parts = file.name.split('/');
           const songsIndex = parts.findIndex((part) => part.toLowerCase() === 'songs');
@@ -223,8 +325,12 @@
           const lower = filename.toLowerCase();
           const target = lower.startsWith('inst') ? filename.replace(/^Inst/i, 'Inst') : filename;
           output.file(`songs/${record.id}/${target}`, file.async('uint8array'));
+          report.counts.audioFiles++;
+          if (/^inst(?:-[a-z0-9_-]+)?\.(ogg|mp3|wav)$/i.test(filename)) hasInstrumental = true;
         }
+        if (!hasInstrumental) report.warnings.push(`${record.id}: не найден обязательный Inst-трек; V-Slice не сможет проиграть песню без инструментала.`);
       }
+      output.file('data/levels/converted-songs.json', json({ version: '1.0.0', name: 'Converted Songs', background: '#5145A5', songs: [...songs.keys()], visible: false, props: [] }));
 
       let copied = 0;
       for (const file of files) {
