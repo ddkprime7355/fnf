@@ -1,0 +1,57 @@
+name: Android converter APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+      - name: Build debug APK
+        working-directory: android
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk PsychToVSlice-debug.apk
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PsychToVSlice-debug
+          path: PsychToVSlice-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish APK in repository release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view android-apk >/dev/null 2>&1; then
+            gh release upload android-apk PsychToVSlice-debug.apk --clobber
+          else
+            gh release create android-apk PsychToVSlice-debug.apk \
+              --title "Psych → V-Slice Android APK" \
+              --notes "Automatically built debug APK. Install on Android 8.0+ (API 26). Source is in android/."
+          fi
