@@ -88,12 +88,37 @@ internal object PsychConverter {
                         issues += Issue("SOURCE_ANALYSIS_FAILED", "${entry.name}: не удалось проанализировать исходник: ${e.message}", "Исходник сохранён в legacy-assets; проверьте кодировку и формат вручную.")
                     }
                 }
+                for (entry in entries.filter { it.name.lowercase().endsWith(".json") && it.name !in chartSource }) {
+                    val normalized = entry.name.replace('\\\\', '/').lowercase()
+                    val dataKind = when {
+                        normalized.contains("/characters/") || normalized.startsWith("characters/") -> "character"
+                        normalized.contains("/stages/") || normalized.startsWith("stages/") -> "stage"
+                        normalized.contains("/weeks/") || normalized.startsWith("weeks/") -> "week/story"
+                        normalized.contains("/custom_notetypes/") || normalized.contains("/notetypes/") -> "custom note type"
+                        normalized.contains("/custom_events/") -> "custom event"
+                        else -> null
+                    }
+                    if (dataKind != null) issues += Issue("DATA_DEFINITION_PORT_REQUIRED", "${entry.name}: Psych ${dataKind} definition was preserved but not translated.", "Convert this definition to the corresponding V-Slice character, stage, level, NoteKind, or SongEvent data and script class.")
+                }
                 val chartNames = chartSource.toSet()
                 val written = mutableSetOf<String>()
                 resolver.openOutputStream(output)?.use { rawOut ->
                     ZipOutputStream(BufferedOutputStream(rawOut, bufferSize)).use { out ->
                         val songs = converted.groupBy { it.first.substringAfter("data/songs/").substringBefore('/') }
                         for ((id, files) in songs) {
+                            val hasInstOgg = entries.any { entry ->
+                                val p = entry.name.replace('\\\\', '/').lowercase()
+                                val songFolder = "songs/$id/"
+                                (p.startsWith(songFolder) || p.contains("/$songFolder")) && p.substringAfterLast('/') == "inst.ogg"
+                            }
+                            if (!hasInstOgg) {
+                                val hasOtherInst = entries.any { entry ->
+                                    val p = entry.name.replace('\\\\', '/').lowercase()
+                                    val songFolder = "songs/$id/"
+                                    (p.startsWith(songFolder) || p.contains("/$songFolder")) && Regex("inst(?:-[a-z0-9_-]+)?\\\\.(mp3|wav|flac)$").containsMatchIn(p.substringAfterLast('/'))
+                                }
+                                issues += Issue("MISSING_INST_OGG", "$id: required V-Slice Inst.ogg was not found.", if (hasOtherInst) "Only another instrumental format was found. Encode the correct source track as OGG Vorbis Inst.ogg." else "Find the correct instrumental track and add it as songs/$id/Inst.ogg.")
+                            }
                             val difficulties = JSONObject()
                             var events = JSONArray()
                             var changes = JSONArray()
@@ -304,9 +329,12 @@ internal object PsychConverter {
         val p = path.replace('\\','/').removePrefix("./")
         val low = p.lowercase()
         return when {
-            (low.startsWith("songs/") || low.contains("/songs/")) && (low.endsWith(".ogg") || low.endsWith(".mp3")) -> afterFolder(p, "songs")?.let { "songs/$it" }
+            (low.startsWith("songs/") || low.contains("/songs/")) && Regex("\\.(ogg|mp3|wav|flac)$").containsMatchIn(low) -> afterFolder(p, "songs")?.let { "songs/$it" }
             (low.startsWith("images/") || low.contains("/images/")) && (low.endsWith(".png") || low.endsWith(".xml") || low.endsWith(".txt")) -> afterFolder(p, "images")?.let { "images/$it" }
-            (low.startsWith("music/") || low.contains("/music/")) && low.endsWith(".ogg") -> afterFolder(p, "music")?.let { "music/$it" }
+            (low.startsWith("music/") || low.contains("/music/")) && Regex("\\.(ogg|mp3|wav)$").containsMatchIn(low) -> afterFolder(p, "music")?.let { "music/$it" }
+            (low.startsWith("sounds/") || low.contains("/sounds/")) && Regex("\\.(ogg|mp3|wav)$").containsMatchIn(low) -> afterFolder(p, "sounds")?.let { "sounds/$it" }
+            (low.startsWith("fonts/") || low.contains("/fonts/")) && Regex("\\.(ttf|otf|fnt)$").containsMatchIn(low) -> afterFolder(p, "fonts")?.let { "fonts/$it" }
+            (low.startsWith("videos/") || low.contains("/videos/")) && Regex("\\.(mp4|webm|ogv)$").containsMatchIn(low) -> afterFolder(p, "videos")?.let { "videos/$it" }
             (low.startsWith("shaders/") || low.contains("/shaders/")) && (low.endsWith(".frag") || low.endsWith(".vert")) -> afterFolder(p, "shaders")?.let { "shaders/$it" }
             else -> null
         }
