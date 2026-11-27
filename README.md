@@ -2,7 +2,7 @@
 
 ## Phone
 
-Open the [mobile Psych Engine converter](https://ddkprime7355.github.io/fnf/), choose a ZIP, and convert in the browser. The selected ZIP stays on the device. This page is intended for normal sized mod archives.
+Open the [mobile Psych Engine converter](https://ddkprime7355.github.io/fnf/), choose a ZIP, and convert in the browser. The selected ZIP stays on the device. The phone page understands legacy section charts, Psych 1.x strumlines and Psych v2 flat notes/strumlines. It builds a hidden level so converted songs can appear in Freeplay. Phone limits are 150 MiB compressed and 400 MiB unpacked.
 
 ## Large Codename Engine builds (Windows)
 
@@ -28,5 +28,13 @@ The checked Dustin archive includes 30 charts, 22 static stages, 9 story levels,
 
 - The mobile page is not suitable for the 2 GB Dustin Windows build; browser memory is not enough for reliable ZIP processing on a phone.
 - The PowerShell converter handles a Codename mod folder inside a ZIP. Set `-ModFolderInZip` to its internal path.
-- Psych Engine chart conversions remain available through the mobile page.
+- Psych Engine charts can contain standalone `events.json`, negative-lane event notes, numeric legacy note-type IDs, mid-song BPM/time-signature changes, and different chart revisions. The mobile converter preserves events and flags where V-Slice cannot reproduce Psych-only behavior.
 - V-Slice file formats change over time; verify the resulting mod with the version you intend to play.
+
+## Sources used for conversion behavior
+
+- [Psych Engine Song.hx](https://github.com/ShadowMario/FNF-PsychEngine/blob/main/source/backend/Song.hx): legacy chart normalization, lane ownership, negative-lane event encoding, and note-type indexes.
+- [Psych Engine V-Slice exporter](https://github.com/ShadowMario/FNF-PsychEngine/blob/main/source/states/editors/content/VSlice.hx): section timing, BPM changes, camera-focus event export, and V-Slice-compatible event values.
+- [Psych v2 SongChart.hx](https://github.com/MeguminBOT/FNF-PsychEngine/blob/master/source/backend/SongChart.hx): flat note fields, strumline indexes, note flags, and section time signatures.
+- [Official FNF chart specification](https://github.com/FunkinCrew/Funkin/blob/main/docs/FNFC-SPEC.md): metadata, timing changes, chart paths, voice fallback, and song assets.
+- [Official custom-level guide](https://funkincrew.github.io/funkin-modding-docs/02-custom-songs-and-custom-levels/02-03-adding-a-custom-level.html): level JSON and Freeplay discovery.
