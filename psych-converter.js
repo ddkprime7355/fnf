@@ -76,6 +76,9 @@
         const sectionBeats = num(section.sectionBeats ?? section.beats, num(section.lengthInSteps, 16) / 4) || 4;
         const denominator = Math.max(1, num(section.sectionDenominator ?? section.denominator, 4));
         if (section.changeTimeSignature || denominator !== 4) changes.push({ t: sectionTime, bpm: currentBpm, n: Math.round(sectionBeats), d: denominator, bt: [4, 4, 4, 4] });
+        if (section.gfSection) warnings.push('GF section обнаружен; проверьте направление камеры и ноты Girlfriend вручную.');
+        if (section.altAnim) warnings.push('Секция включает altAnim; специальная анимация не привязана автоматически ко всем её нотам.');
+        if (section.changeScrollSpeed) warnings.push('Изменение scroll speed в секции сохранено только в исходном JSON.');
         if (!!section.mustHitSection !== lastMustHit) {
           events.push({ t: sectionTime, e: 'FocusCamera', v: { char: section.mustHitSection ? 0 : 1 } });
           lastMustHit = !!section.mustHitSection;
@@ -106,6 +109,7 @@
         for (const note of song.notes) {
           const line = lines[Math.trunc(num(note.s ?? note.strumLine))] || {};
           const player = num(line.type, -1) === 1 || (line.type == null && line.isPlayer === true);
+          if (num(line.keyCount, 4) > 4) warnings.push('Обнаружена линия больше четырёх клавиш; дорожки сверх стандартного формата V-Slice требуют ручной раскладки.');
           if (num(note.s ?? note.strumLine) > 1) warnings.push('В чарте есть ноты на дополнительной линии; V-Slice получает их как сторону противника.');
           let kind = note.k ?? note.type;
           if (note.g === true && !kind) kind = 'GF Sing';
@@ -134,6 +138,7 @@
         const player = ['player', 'boyfriend', 'bf', '1'].includes(role) || num(line.type, -1) === 1;
         const opponent = ['opponent', 'dad', '0'].includes(role) || num(line.type, -1) === 0;
         if (!player && !opponent) warnings.push(`Дополнительная линия ${lineIndex + 1} свернута на сторону противника; проверьте её ноты.`);
+        if (num(line.keyCount, 4) > 4) warnings.push(`Линия ${lineIndex + 1} содержит больше четырёх клавиш; дорожки сверх стандартного формата V-Slice требуют ручной раскладки.`);
         for (const note of line.notes || []) {
           if (!note || typeof note !== 'object') continue;
           const lane = Math.trunc(num(note.id ?? note.data ?? note.direction));
@@ -273,7 +278,8 @@
           'https://github.com/ShadowMario/FNF-PsychEngine/blob/main/source/states/editors/content/VSlice.hx',
           'https://github.com/MeguminBOT/FNF-PsychEngine/blob/master/source/backend/SongChart.hx',
           'https://github.com/FunkinCrew/Funkin/blob/main/docs/FNFC-SPEC.md',
-          'https://funkincrew.github.io/funkin-modding-docs/02-custom-songs-and-custom-levels/02-03-adding-a-custom-level.html'
+          'https://funkincrew.github.io/funkin-modding-docs/02-custom-songs-and-custom-levels/02-03-adding-a-custom-level.html',
+          'https://github.com/FunkinCrew/Funkin/blob/main/source/funkin/data/story/level/LevelData.hx'
         ],
         counts: { charts: 0, notes: 0, events: 0, audioFiles: 0, levels: 1 }, songs: [], warnings: [], unsupported: []
       };
@@ -289,12 +295,14 @@
         }
         let record = songs.get(id);
         if (!record) {
-          record = { id, song: item.song, charts: {}, events: [], changes: converted.changes, sourceDirs: new Set(), sources: [] };
+          record = { id, song: item.song, charts: {}, events: [], eventSignature: null, changes: converted.changes, sourceDirs: new Set(), sources: [] };
           songs.set(id, record);
         }
         const hasPriorCharts = Object.keys(record.charts).length > 0;
         if (Object.prototype.hasOwnProperty.call(record.charts, diff)) report.warnings.push(`${id}: сложность ${diff} найдена в нескольких файлах; последнее обнаружение заменит предыдущее.`);
         if (hasPriorCharts && JSON.stringify(record.changes) !== JSON.stringify(converted.changes)) report.warnings.push(`${id}: BPM/time signature отличаются между сложностями, но V-Slice хранит их в общих метаданных; сверяйте каждую сложность отдельно.`);
+        if (record.eventSignature != null && record.eventSignature !== JSON.stringify(converted.events)) report.warnings.push(`${id}: события отличаются между сложностями; они объединены в общий список событий V-Slice, проверьте его вручную.`);
+        if (record.eventSignature == null) record.eventSignature = JSON.stringify(converted.events);
         if (!hasPriorCharts) record.changes = converted.changes;
         record.charts[diff] = converted.notes;
         if (converted.events.length) {
