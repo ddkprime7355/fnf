@@ -17,7 +17,7 @@ pwsh -File .\tools\psych_to_vslice_large.ps1 `
 
 The root is detected automatically. For a ZIP with multiple mods or a full game build, choose the internal folder with `-ModRootInZip "mods/my-mod"`. Original files are retained in `legacy-assets/` by default; use `-SkipLegacyAssets` to reduce disk use. The converter handles legacy Psych sections, Psych 1.x strumlines, recognizable Psych v2 flat notes, standalone events, timing changes, and audio mapping. It creates a hidden Freeplay level and reports unsupported behavior. Lua/HScript, custom mechanics, and characters/stages still need manual V-Slice porting.
 
-See [large Psych converter instructions](https://github.com/ddkprime7355/fnf/blob/main/outputs/psych_to_vslice_large_README.md).
+See [large Psych converter instructions](https://github.com/ddkprime7355/fnf/blob/main/tools/psych_to_vslice_large_README.md).
 
 ## Large Codename Engine builds (Windows)
 
