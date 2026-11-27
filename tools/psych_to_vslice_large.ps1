@@ -275,6 +275,30 @@ function Get-OutputAudioEntries([string]$SongId) {
     return $matches
 }
 
+function Get-ScriptMigrationReport([object[]]$Entries, [string]$RootPrefix) {
+    $items = [Collections.Generic.List[object]]::new()
+    foreach($entry in $Entries){
+        $name = $entry.FullName.Replace('\\','/')
+        if($RootPrefix -and -not $name.StartsWith($RootPrefix,[StringComparison]::OrdinalIgnoreCase)){continue}
+        $relative = if($RootPrefix){$name.Substring($RootPrefix.Length)}else{$name}
+        $safe = Get-SafeRelativePath $relative
+        if(-not $safe){continue}
+        $extension = [IO.Path]::GetExtension($safe).ToLowerInvariant()
+        if($extension -notin @('.lua','.hx','.hxc','.hscript','.frag','.vert')){continue}
+        $text = Read-EntryText $entry
+        $lineCount = [regex]::Matches($text,'(?m)^').Count
+        $callbacks = @([regex]::Matches($text,'(?i)\bfunction\s+(on[A-Za-z0-9_]+)\s*\(') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $allCalls = @([regex]::Matches($text,'(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\(') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $psychApi = @($allCalls | Where-Object { $_ -match '^(getProperty|setProperty|doTween|cancelTween|runTimer|cancelTimer|makeLua|makeAnimatedLua|addLua|removeLua|playAnim|addAnimationByPrefix|setObjectCamera|screenCenter|callMethod|callMethodFromClass|createInstance|runHaxeCode|setPropertyFromClass|getPropertyFromClass|triggerEvent|startVideo|debugPrint|noteTween|strumTween|setBlendMode)' })
+        $imports = @([regex]::Matches($text,'(?m)^\s*import\s+([^;\r\n]+)') | ForEach-Object { $_.Groups[1].Value.Trim() } | Sort-Object -Unique)
+        $uniforms = @([regex]::Matches($text,'(?m)^\s*uniform\s+\w+\s+(\w+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $kind = switch($extension){'.lua' {'Psych Lua'} '.hx' {'Psych Haxe'} '.hxc' {'HScript/Haxe'} '.hscript' {'HScript'} '.frag' {'Fragment shader'} '.vert' {'Vertex shader'}}
+        $risk = if($extension -in @('.frag','.vert')){'Shader uniforms/runtime binding need validation'} elseif($psychApi -contains 'runHaxeCode' -or $psychApi -contains 'callMethodFromClass' -or $psychApi -contains 'createInstance'){'High: direct Psych/Flixel runtime API'} elseif($psychApi.Count -gt 0){'High: Psych Lua API calls require porting'} elseif($extension -eq '.hx'){'High: Haxe class/API compatibility must be reviewed'}else{'Manual port required'}
+        $items.Add([ordered]@{file=$safe;language=$kind;lines=$lineCount;callbacks=$callbacks;psychApiCalls=$psychApi;imports=$imports;shaderUniforms=$uniforms;portRisk=$risk;target='Create or update an official V-Slice .hxc scripted class; map each callback and API against the V-Slice scripting docs.'})
+    }
+    return @($items)
+}
+
 function Compress-Output([string]$Destination) {
     if (Test-Path -LiteralPath $Destination) { throw "Package already exists: $Destination" }
     $destinationStream=[IO.File]::Open($Destination,[IO.FileMode]::CreateNew,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
@@ -310,7 +334,7 @@ $script:report=[ordered]@{
     tool='Psych Engine to V-Slice large archive converter'; version='1.0.0'; source=[IO.Path]::GetFileName($inputPath); sourceRoot='';
     sourceEngine='Psych Engine'; target='Friday Night Funkin V-Slice / Polymod';
     sources=@('https://github.com/ShadowMario/FNF-PsychEngine/blob/main/source/backend/Song.hx','https://github.com/ShadowMario/FNF-PsychEngine/blob/main/source/states/editors/content/VSlice.hx','https://github.com/MeguminBOT/FNF-PsychEngine/blob/master/source/backend/SongChart.hx','https://github.com/FunkinCrew/Funkin/blob/main/docs/FNFC-SPEC.md','https://github.com/FunkinCrew/Funkin/blob/main/source/funkin/data/story/level/LevelData.hx');
-    counts=[ordered]@{charts=0;notes=0;events=0;audioFiles=0;assetFiles=0;sourceFiles=0;standaloneEventFiles=0;standaloneEventsApplied=0;inputEntries=$zip.Entries.Count;inputBytes=(Get-Item -LiteralPath $inputPath).Length;levels=1};
+    counts=[ordered]@{charts=0;notes=0;events=0;audioFiles=0;assetFiles=0;sourceFiles=0;codeFiles=0;shaderFiles=0;standaloneEventFiles=0;standaloneEventsApplied=0;inputEntries=$zip.Entries.Count;inputBytes=(Get-Item -LiteralPath $inputPath).Length;levels=1};
     songs=[Collections.Generic.List[object]]::new(); warnings=[Collections.Generic.List[string]]::new(); unsupported=[Collections.Generic.List[object]]::new()
 }
 
@@ -445,7 +469,6 @@ try {
                 $safe=Get-SafeRelativePath $relative
                 if(-not $safe){$script:report.warnings.Add("Skipped unsafe source path: $relative")}
                 else{
-                    if($safe -match '\.(lua|hx|hscript|frag|vert)$'){$script:report.unsupported.Add(@{file=$safe;reason='Source-only; Psych scripts do not run as V-Slice scripts.'})}
                     if(Copy-EntryToFile $entry "legacy-assets/$safe"){$script:report.counts.sourceFiles++}
                 }
             }
@@ -461,8 +484,34 @@ try {
     [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $titlePath)); [IO.File]::WriteAllBytes($titlePath,$pixel)
     Write-Json 'data/levels/converted-songs.json' @{version='1.0.0';name='Converted Songs';titleAsset='storymenu/titles/converted-songs';background='#5145A5';songs=@($songGroups.Keys);visible=$false;props=@()}
     Write-Json '_polymod_meta.json' @{title='Psych to V-Slice converted mod';description='Generated from a Psych Engine mod. Review conversion-report.json for unsupported behavior.';contributors=@(@{name='Psych-to-V-Slice Converter';role='Conversion'});api_version='0.8.0';mod_version='1.0.0';license='See original mod files'}
-    $script:report.warnings.Add('Psych custom events, Lua/HScript, character/stage/week JSON definitions, note mechanics, and per-difficulty timing/event differences need review or a manual V-Slice port. Compatible images, sounds, music, fonts, videos, and shaders are copied to active asset paths.')
+    $migration=Get-ScriptMigrationReport $allEntries $script:rootPrefix
+    $script:report.scripts=$migration
+    $script:report.counts.codeFiles=@($migration | Where-Object {$_.language -notin @('Fragment shader','Vertex shader')}).Count
+    $script:report.counts.shaderFiles=@($migration | Where-Object {$_.language -in @('Fragment shader','Vertex shader')}).Count
+    foreach($item in $migration){
+        if($item.language -in @('Fragment shader','Vertex shader')){$reason='Shader source copied; confirm uniforms, filter attachment, and runtime shader API in V-Slice.'}
+        else{$apiText=if($item.psychApiCalls.Count){$item.psychApiCalls -join ', '}else{'no common Psych API calls detected'};$reason="$($item.portRisk); source preserved in legacy-assets. APIs: $apiText."}
+        $script:report.unsupported.Add(@{file=$item.file;language=$item.language;reason=$reason;callbacks=$item.callbacks;psychApiCalls=$item.psychApiCalls;shaderUniforms=$item.shaderUniforms;target=$item.target})
+    }
+    $script:report.warnings.Add('Psych custom events, Lua/Haxe scripts, character/stage/week JSON definitions, note mechanics, and per-difficulty timing/event differences need review or a manual V-Slice port. The script-migration-report files list callbacks, Psych API calls, imports, and shader uniforms per source file.')
     $script:report.warnings.Add('V-Slice asset and JSON schemas change. Validate this scaffold in the target game version.')
+    Write-Json 'script-migration-report.json' @{version='1.0.0';count=$migration.Count;scripts=$migration;references=@('https://funkincrew.github.io/funkin-modding-docs/20-using-hscript/20-01-what-is-hscript.html','https://funkincrew.github.io/funkin-modding-docs/21-scripted-classes/21-00-scripted-classes.html','https://github.com/ShadowMario/FNF-PsychEngine/wiki/Lua-Script-API')}
+    $migrationMarkdown=[Text.StringBuilder]::new()
+    [void]$migrationMarkdown.AppendLine('# Script and shader migration report')
+    [void]$migrationMarkdown.AppendLine('The converter inventories source code and shader requirements; it does not execute or blindly rename Psych scripts. V-Slice uses HScript `.hxc` scripted classes and a different object model and callback API.')
+    [void]$migrationMarkdown.AppendLine('')
+    [void]$migrationMarkdown.AppendLine("Files: $($migration.Count); script files: $($script:report.counts.codeFiles); shader files: $($script:report.counts.shaderFiles). Source copies are under `legacy-assets/` unless source preservation was disabled.")
+    foreach($item in $migration){
+        [void]$migrationMarkdown.AppendLine('')
+        [void]$migrationMarkdown.AppendLine("## ``$($item.file)``")
+        [void]$migrationMarkdown.AppendLine("- Type: $($item.language); lines: $($item.lines); port risk: $($item.portRisk)")
+        if($item.callbacks.Count){[void]$migrationMarkdown.AppendLine("- Callbacks: $($item.callbacks -join ', ')")}
+        if($item.psychApiCalls.Count){[void]$migrationMarkdown.AppendLine("- Psych APIs: $($item.psychApiCalls -join ', ')")}
+        if($item.imports.Count){[void]$migrationMarkdown.AppendLine("- Imports: $($item.imports -join ', ')")}
+        if($item.shaderUniforms.Count){[void]$migrationMarkdown.AppendLine("- Shader uniforms: $($item.shaderUniforms -join ', ')")}
+        [void]$migrationMarkdown.AppendLine("- Next step: $($item.target)")
+    }
+    [IO.File]::WriteAllText((Join-Path $script:outputPath 'script-migration-report.md'),$migrationMarkdown.ToString(),[Text.UTF8Encoding]::new($false))
     Write-Json 'conversion-report.json' $script:report
     $readme=@"
 # Psych Engine → V-Slice large archive conversion
