@@ -4,6 +4,21 @@
 
 Open the [mobile Psych Engine converter](https://ddkprime7355.github.io/fnf/), choose a ZIP, and convert in the browser. The selected ZIP stays on the device. The phone page understands legacy section charts, Psych 1.x strumlines and Psych v2 flat notes/strumlines. It builds a hidden level so converted songs can appear in Freeplay. Phone limits are 150 MiB compressed and 400 MiB unpacked.
 
+## Large Psych Engine ZIPs (Windows)
+
+For 1–2 GB Psych Engine ZIP mods, use the streaming converter on Windows PowerShell 7. It copies assets entry-by-entry instead of extracting the whole archive into RAM:
+
+```powershell
+pwsh -File .\tools\psych_to_vslice_large.ps1 `
+  -InputZip "C:\Mods\large-psych-mod.zip" `
+  -OutputFolder "C:\Mods\large-psych-vslice" `
+  -PackageZip "C:\Mods\large-psych-vslice.zip"
+```
+
+The root is detected automatically. For a ZIP with multiple mods or a full game build, choose the internal folder with `-ModRootInZip "mods/my-mod"`. Original files are retained in `legacy-assets/` by default; use `-SkipLegacyAssets` to reduce disk use. The converter handles legacy Psych sections, Psych 1.x strumlines, recognizable Psych v2 flat notes, standalone events, timing changes, and audio mapping. It creates a hidden Freeplay level and reports unsupported behavior. Lua/HScript, custom mechanics, and characters/stages still need manual V-Slice porting.
+
+See [large Psych converter instructions](https://github.com/ddkprime7355/fnf/blob/main/outputs/psych_to_vslice_large_README.md).
+
 ## Large Codename Engine builds (Windows)
 
 For full multi-gigabyte Windows builds such as Dustin, use [tools/codename_to_vslice.ps1](https://github.com/ddkprime7355/fnf/blob/main/tools/codename_to_vslice.ps1) on Windows PowerShell 7:
