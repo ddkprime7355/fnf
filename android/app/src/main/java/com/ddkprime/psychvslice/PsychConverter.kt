@@ -107,7 +107,7 @@ internal object PsychConverter {
     }
 
     private fun isChartCandidate(path: String): Boolean {
-        val p = path.replace('\\\\', '/').lowercase()
+        val p = path.lowercase()
         if (!p.endsWith(".json") || p.substringAfterLast('/') == "events.json") return false
         val parts = p.split('/')
         if (parts.any { it in setOf("weeks", "characters", "stages", "levels", "images", "data-characters") }) return false
