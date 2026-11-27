@@ -62,7 +62,7 @@ internal object PsychConverter {
                                 val sourceChart = JSONObject(bytes.toString(Charsets.UTF_8))
                                 val diff = path.substringAfter("/$id-").removeSuffix("-chart.json")
                                 difficulties.put(diff, sourceChart.optJSONArray("notes") ?: JSONArray())
-                                if (sourceChart.optJSONArray("events")?.length() ?: 0 > 0) events = sourceChart.optJSONArray("events")!!
+                                if ((sourceChart.optJSONArray("events")?.length() ?: 0) > 0) events = sourceChart.optJSONArray("events")!!
                                 if (sourceChart.optJSONArray("timeChanges") != null) changes = sourceChart.optJSONArray("timeChanges")!!
                                 speed = sourceChart.optDouble("scrollSpeed", speed)
                             }
