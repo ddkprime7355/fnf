@@ -52,8 +52,39 @@ internal object PsychConverter {
                 val written = mutableSetOf<String>()
                 resolver.openOutputStream(output)?.use { rawOut ->
                     ZipOutputStream(BufferedOutputStream(rawOut, bufferSize)).use { out ->
-                        for ((name, bytes) in converted) { putBytes(out, name, bytes, written) }
-                        putBytes(out, "data/levels/converted-songs.json", levelJson().toByteArray(Charsets.UTF_8), written)
+                        val songs = converted.groupBy { it.first.substringAfter("data/songs/").substringBefore('/') }
+                        for ((id, files) in songs) {
+                            val difficulties = JSONObject()
+                            var events = JSONArray()
+                            var changes = JSONArray()
+                            var speed = 1.0
+                            for ((path, bytes) in files) {
+                                val sourceChart = JSONObject(bytes.toString(Charsets.UTF_8))
+                                val diff = path.substringAfter("/$id-").removeSuffix("-chart.json")
+                                difficulties.put(diff, sourceChart.optJSONArray("notes") ?: JSONArray())
+                                if (sourceChart.optJSONArray("events")?.length() ?: 0 > 0) events = sourceChart.optJSONArray("events")!!
+                                if (sourceChart.optJSONArray("timeChanges") != null) changes = sourceChart.optJSONArray("timeChanges")!!
+                                speed = sourceChart.optDouble("scrollSpeed", speed)
+                            }
+                            val chart = JSONObject().put("version", "2.0.0")
+                                .put("scrollSpeed", JSONObject().put("default", speed))
+                                .put("notes", difficulties).put("events", events).put("generatedBy", "PsychToVSlice Android")
+                            putBytes(out, "data/songs/$id/$id-chart.json", chart.toString(2).orEmpty().toByteArray(Charsets.UTF_8), written)
+                            val metadata = JSONObject().put("version", "2.2.4").put("songName", id)
+                                .put("artist", "Unknown").put("charter", "Unknown").put("timeFormat", "ms")
+                                .put("timeChanges", changes).put("offsets", JSONObject().put("instrumental", 0).put("altInstrumentals", JSONObject()).put("vocals", JSONObject()).put("altVocals", JSONObject()))
+                                .put("looped", false).put("playData", JSONObject().put("songVariations", JSONArray())
+                                    .put("difficulties", JSONArray(files.map { it.first.substringAfter("/$id-").removeSuffix("-chart.json") }))
+                                    .put("characters", JSONObject().put("player", "bf").put("opponent", "dad").put("girlfriend", "gf").put("instrumental", "").put("altInstrumentals", JSONArray()))
+                                    .put("stage", "mainStage").put("noteStyle", "funkin").put("ratings", JSONObject()).put("previewStart", 0).put("previewEnd", 15000))
+                            putBytes(out, "data/songs/$id/$id-metadata.json", metadata.toString(2).orEmpty().toByteArray(Charsets.UTF_8), written)
+                        }
+                        val songIds = JSONArray(songs.keys.toList())
+                        val level = JSONObject().put("version", "1.0.0").put("name", "Converted Songs").put("titleAsset", "storymenu/titles/converted-songs")
+                            .put("background", "#5145A5").put("songs", songIds).put("visible", false).put("props", JSONArray())
+                        putBytes(out, "data/levels/converted-songs.json", level.toString(2).orEmpty().toByteArray(Charsets.UTF_8), written)
+                        val png = android.util.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/9ioAAAAASUVORK5CYII=", android.util.Base64.DEFAULT)
+                        putBytes(out, "images/storymenu/titles/converted-songs.png", png, written)
                         for (entry in entries) {
                             if (entry.isDirectory || entry.name in chartNames || entry.name.startsWith("/") || entry.name.split('/').contains("..")) {
                                 if (!entry.isDirectory && (entry.name.startsWith("/") || entry.name.split('/').contains("..")))
@@ -127,7 +158,6 @@ internal object PsychConverter {
             .put("timeChanges", changes)
     }
 
-    private fun levelJson() = JSONArray().put(JSONObject().put("name", "Converted Songs").put("titleAsset", "converted"))
     private fun reportJson() = JSONObject().put("tool", "PsychToVSlice Android").put("issues", JSONArray().apply {
         issues.distinctBy { it.code + it.message }.forEach { put(JSONObject().put("code", it.code).put("message", it.message).put("suggestedFix", it.fix)) }
     }).put("convertedCharts", converted.size)
