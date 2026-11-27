@@ -125,7 +125,7 @@ internal object PsychConverter {
         if (lines != null) {
             val notes = song.optJSONArray("notes") ?: song.optJSONArray("noteData")
             if (notes != null && notes.length() > 0) return true
-            if ((0 until lines.length()).any { lines.optJSONObject(it)?.optJSONArray("notes")?.length() ?: 0 > 0 }) return true
+            if ((0 until lines.length()).any { (lines.optJSONObject(it)?.optJSONArray("notes")?.length() ?: 0) > 0 }) return true
         }
         val flat = song.optJSONArray("noteData")
         if (flat != null && flat.length() > 0) return true
