@@ -101,9 +101,16 @@ internal object PsychConverter {
                             for ((path, bytes) in files) {
                                 val sourceChart = JSONObject(bytes.toString(Charsets.UTF_8))
                                 val diff = path.substringAfter("/$id-").removeSuffix("-chart.json")
+                                if (difficulties.has(diff)) issues += Issue("DUPLICATE_DIFFICULTY", "$id has more than one chart for difficulty '$diff'.", "Choose which duplicate chart should be kept and remove or rename the other source chart.")
                                 difficulties.put(diff, sourceChart.optJSONArray("notes") ?: JSONArray())
-                                if ((sourceChart.optJSONArray("events")?.length() ?: 0) > 0) events = sourceChart.optJSONArray("events")!!
-                                if (sourceChart.optJSONArray("timeChanges") != null) changes = sourceChart.optJSONArray("timeChanges")!!
+                                val sourceEvents = sourceChart.optJSONArray("events") ?: JSONArray()
+                                val sourceChanges = sourceChart.optJSONArray("timeChanges") ?: JSONArray()
+                                if (events.length() > 0 && sourceEvents.length() > 0 && events.toString() != sourceEvents.toString())
+                                    issues += Issue("DIFFICULTY_EVENTS_DIFFER", "$id: event lists differ between difficulties; V-Slice stores shared events per variation.", "Split the differing charts into V-Slice song variations and their matching metadata/chart files.")
+                                if (changes.length() > 0 && sourceChanges.length() > 0 && changes.toString() != sourceChanges.toString())
+                                    issues += Issue("DIFFICULTY_TIMING_DIFFER", "$id: BPM/time signature differs between difficulties.", "V-Slice timing changes are shared in metadata; separate the charts into variations if their timing must differ.")
+                                if (sourceEvents.length() > 0) events = sourceEvents
+                                if (sourceChanges.length() > 0) changes = sourceChanges
                                 speed = sourceChart.optDouble("scrollSpeed", speed)
                             }
                             val chart = JSONObject().put("version", "2.0.0")
