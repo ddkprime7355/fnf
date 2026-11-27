@@ -1,0 +1,161 @@
+package com.ddkprime.psychvslice
+
+import android.content.ContentResolver
+import android.net.Uri
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.*
+import java.util.zip.*
+
+internal object PsychConverter {
+    private data class Issue(val code: String, val message: String, val fix: String)
+    private val issues = mutableListOf<Issue>()
+    private val converted = mutableListOf<Pair<String, ByteArray>>()
+    private val chartSource = mutableSetOf<String>()
+    private val bufferSize = 1024 * 1024
+
+    fun run(resolver: ContentResolver, input: Uri, output: Uri, keepLegacy: Boolean, progress: (String) -> Unit): String {
+        issues.clear(); converted.clear(); chartSource.clear()
+        val temp = File.createTempFile("psych-mod-", ".zip")
+        try {
+            resolver.openInputStream(input)?.use { src -> FileOutputStream(temp).use { dst ->
+                val buf = ByteArray(bufferSize); var total = 0L; var n: Int
+                while (src.read(buf).also { n = it } >= 0) { if (n > 0) { dst.write(buf, 0, n); total += n; if (total % (32L * 1024 * 1024) < bufferSize) progress("Прочитано ${total / 1048576} MiB…") } }
+            } } ?: error("Не удалось открыть выбранный ZIP.")
+            ZipFile(temp).use { zip ->
+                val entries = zip.entries().asSequence().toList()
+                val charts = entries.filter { isChartCandidate(it.name) }
+                if (charts.isEmpty()) issues += Issue("NO_CHARTS", "Не найдены распознаваемые JSON-чарты Psych Engine.", "Проверьте, что ZIP содержит папку data/<song>/<difficulty>.json и является модом Psych Engine.")
+                for ((i, entry) in charts.withIndex()) {
+                    progress("Анализ чарта ${i + 1}/${charts.size}: ${entry.name}")
+                    try {
+                        val raw = zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        val root = JSONObject(raw)
+                        if (root.has("chartVersion")) {
+                            issues += Issue("OTHER_ENGINE_CHART", "${entry.name}: обнаружен chartVersion; это не стандартный Psych chart.", "Этот JSON сохранён в legacy-assets. Для Codename Engine используйте отдельный конвертер.")
+                            continue
+                        }
+                        val song = root.optJSONObject("song") ?: root.optJSONObject("metadata")?.let { meta -> JSONObject(raw).apply { keysOf(meta).forEach { put(it, meta.opt(it)) } } } ?: root
+                        val chart = convertChart(song, entry.name)
+                        val id = safeId(song.optString("song").ifBlank { File(entry.name).parentFile?.name ?: "converted-song" })
+                        val difficulty = difficulty(entry.name, song)
+                        val base = "data/songs/$id/$id-$difficulty-chart.json"
+                        converted += base to chart.toString(2).toByteArray(Charsets.UTF_8)
+                        chartSource += entry.name
+                    } catch (e: Exception) {
+                        issues += Issue("INVALID_CHART", "${entry.name}: ${e.message ?: "не удалось разобрать JSON"}", "Откройте исходный JSON и исправьте формат или синтаксическую ошибку.")
+                    }
+                }
+                if (entries.any { it.name.contains("mods/") && (it.name.endsWith(".lua") || it.name.endsWith(".hx")) })
+                    issues += Issue("SCRIPT_NOT_CONVERTED", "Найдены Lua/Haxe-скрипты. Они не запускаются в V-Slice автоматически.", "Перепишите каждую механику под API V-Slice/HScript; исходники оставлены в legacy-assets.")
+                val chartNames = chartSource.toSet()
+                val written = mutableSetOf<String>()
+                resolver.openOutputStream(output)?.use { rawOut ->
+                    ZipOutputStream(BufferedOutputStream(rawOut, bufferSize)).use { out ->
+                        for ((name, bytes) in converted) { putBytes(out, name, bytes, written) }
+                        putBytes(out, "data/levels/converted-songs.json", levelJson().toByteArray(Charsets.UTF_8), written)
+                        for (entry in entries) {
+                            if (entry.isDirectory || entry.name in chartNames || entry.name.startsWith("/") || entry.name.split('/').contains("..")) {
+                                if (!entry.isDirectory && (entry.name.startsWith("/") || entry.name.split('/').contains("..")))
+                                    issues += Issue("UNSAFE_PATH", "Пропущен небезопасный путь: ${entry.name}", "Переупакуйте ZIP с относительными путями без ..")
+                                continue
+                            }
+                            val name = if (keepLegacy) "legacy-assets/" + entry.name else mapAsset(entry.name) ?: continue
+                            if (name in written) continue
+                            try { zip.getInputStream(entry).use { src -> out.putNextEntry(ZipEntry(name)); src.copyTo(out, bufferSize); out.closeEntry(); written += name } }
+                            catch (e: Exception) { issues += Issue("ASSET_COPY_FAILED", "Не удалось скопировать ${entry.name}: ${e.message}", "Проверьте целостность исходного файла; остальные файлы продолжат конвертироваться.") }
+                        }
+                        putBytes(out, "conversion-report.json", reportJson().toString(2).toByteArray(Charsets.UTF_8), written)
+                        putBytes(out, "CONVERSION-REPORT.txt", reportText().toByteArray(Charsets.UTF_8), written)
+                    }
+                } ?: error("Не удалось записать выбранный ZIP.")
+                return reportText() + "\n\nВыходные файлов: ${written.size}; чартов: ${converted.size}."
+            }
+        } finally { temp.delete() }
+    }
+
+    private fun isChartCandidate(path: String): Boolean {
+        val p = path.lowercase()
+        return p.endsWith(".json") && (p.contains("/data/songs/") || p.startsWith("data/songs/") || p.contains("/songs/") && p.contains("/charts/")) &&
+            !p.contains("/weeks/") && !p.contains("/characters/") && !p.contains("/stages/")
+    }
+
+    private fun convertChart(song: JSONObject, source: String): JSONObject {
+        val notes = JSONArray(); val events = JSONArray()
+        val bpm = song.optDouble("bpm", 100.0).takeIf { it > 0 } ?: 100.0
+        val changes = JSONArray().put(JSONObject().put("t", 0).put("bpm", bpm).put("n", 4).put("d", 4).put("bt", JSONArray(listOf(4,4,4,4))))
+        val sections = song.optJSONArray("notes") ?: song.optJSONArray("sections")
+        var sectionTime = 0.0; var currentBpm = bpm; var lastMustHit = false
+        if (sections != null) for (i in 0 until sections.length()) {
+            val sec = sections.optJSONObject(i) ?: continue
+            val localBpm = sec.optDouble("bpm", currentBpm)
+            if (sec.optBoolean("changeBPM") && localBpm > 0 && localBpm != currentBpm) {
+                currentBpm = localBpm
+                changes.put(JSONObject().put("t", sectionTime).put("bpm", currentBpm).put("n", 4).put("d", 4).put("bt", JSONArray(listOf(4,4,4,4))))
+            }
+            val mustHit = sec.optBoolean("mustHitSection", lastMustHit)
+            if (mustHit != lastMustHit) events.put(JSONObject().put("t", sectionTime).put("e", "FocusCamera").put("v", JSONObject().put("char", if (mustHit) 0 else 1)))
+            lastMustHit = mustHit
+            if (sec.optBoolean("gfSection")) issues += Issue("GF_SECTION", "$source: GF section needs manual camera/character review.", "Map GF sections to the V-Slice character/camera setup.")
+            val arr = sec.optJSONArray("sectionNotes") ?: sec.optJSONArray("notes") ?: JSONArray()
+            for (j in 0 until arr.length()) {
+                val note = arr.optJSONArray(j) ?: continue
+                if (note.length() < 2) continue
+                val time = note.optDouble(0); val lane = note.optInt(1)
+                if (lane < 0) {
+                    events.put(JSONObject().put("t", time).put("e", note.optString(2, "Unknown Event")).put("v", JSONObject().put("value1", note.optString(3)).put("value2", note.optString(4))))
+                    issues += Issue("NEGATIVE_LANE_EVENT", "$source: отрицательная дорожка преобразована в событие.", "Проверьте имя и параметры события в V-Slice.")
+                    continue
+                }
+                val player = if (lane >= 4) !mustHit else mustHit
+                val row = JSONObject().put("t", time).put("d", (lane % 4) + if (player) 0 else 4)
+                val sustain = note.optDouble(2, 0.0); if (sustain > 0) row.put("l", sustain)
+                val kind = note.opt(3)
+                if (kind is String && kind != "normal") row.put("k", kind)
+                else if (kind is Number && kind.toInt() > 0) issues += Issue("NUMERIC_NOTE_TYPE", "$source: числовой note type ${kind} требует сверки.", "Сопоставьте noteTypes из Psych с поддерживаемыми типами V-Slice.")
+                notes.put(row)
+            }
+            val beats = sec.optDouble("sectionBeats", sec.optDouble("lengthInSteps", 16.0) / 4.0).takeIf { it > 0 } ?: 4.0
+            sectionTime += 60000.0 / currentBpm * beats
+        }
+        if (song.has("strumLines") || song.has("strumlines") || song.has("noteData")) {
+            issues += Issue("MODERN_CHART_REVIEW", "$source: найден современный формат Psych; авторазбор требует проверки дорожек/флагов.", "Сверьте стороны игрока, число клавиш, типы нот и флаги GF/alt animation в итоговом чарте.")
+        }
+        if (notes.length() == 0) issues += Issue("EMPTY_CHART", "$source: не извлечено ни одной ноты.", "Проверьте структуру секций или современный формат strumLines.")
+        return JSONObject().put("version", "2.2.4").put("scrollSpeed", song.optDouble("speed", 1.0))
+            .put("events", events).put("notes", notes).put("generatedBy", "PsychToVSlice Android")
+            .put("timeChanges", changes)
+    }
+
+    private fun levelJson() = JSONArray().put(JSONObject().put("name", "Converted Songs").put("titleAsset", "converted"))
+    private fun reportJson() = JSONObject().put("tool", "PsychToVSlice Android").put("issues", JSONArray().apply {
+        issues.distinctBy { it.code + it.message }.forEach { put(JSONObject().put("code", it.code).put("message", it.message).put("suggestedFix", it.fix)) }
+    }).put("convertedCharts", converted.size)
+    private fun reportText(): String = buildString {
+        appendLine("Psych Engine → V-Slice: отчёт конвертации")
+        appendLine("Чартов преобразовано: ${converted.size}")
+        if (issues.isEmpty()) appendLine("Предупреждений не найдено. Проверьте результат в игре.")
+        issues.distinctBy { it.code + it.message }.forEach { appendLine("\n[${it.code}] ${it.message}\nИсправление: ${it.fix}") }
+        appendLine("\nВажно: скрипты, кастомные игровые механики и неизвестные расширения не переводятся автоматически. Проверьте их вручную.")
+    }
+    private fun mapAsset(path: String): String? {
+        val p = path.replace('\\','/').removePrefix("./")
+        val low = p.lowercase()
+        return when {
+            low.contains("/songs/") && (low.endsWith(".ogg") || low.endsWith(".mp3")) -> p.substringAfter("songs/").let { "songs/$it" }
+            low.contains("/images/") && (low.endsWith(".png") || low.endsWith(".xml") || low.endsWith(".txt")) -> p.substringAfter("images/").let { "images/$it" }
+            low.contains("/music/") && low.endsWith(".ogg") -> p.substringAfter("music/").let { "music/$it" }
+            else -> null
+        }
+    }
+    private fun putBytes(out: ZipOutputStream, name: String, bytes: ByteArray, written: MutableSet<String>) {
+        if (!written.add(name)) return
+        out.putNextEntry(ZipEntry(name)); out.write(bytes); out.closeEntry()
+    }
+    private fun safeId(s: String) = s.lowercase().replace(Regex("[^a-z0-9_-]+"), "-").trim('-').ifBlank { "converted-song" }
+    private fun difficulty(path: String, song: JSONObject): String {
+        val match = Regex("(?i)(easy|normal|hard|erect|nightmare)").find(path.substringAfterLast('/'))?.value
+        return safeId(match ?: song.optString("difficultyName").ifBlank { "normal" })
+    }
+    private fun keysOf(obj: JSONObject) = obj.keys().asSequence().toList()
+}
