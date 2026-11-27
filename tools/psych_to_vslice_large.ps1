@@ -331,7 +331,7 @@ if($PackageZip){
 $zip=[IO.Compression.ZipFile]::OpenRead($inputPath)
 $script:timer=[Diagnostics.Stopwatch]::StartNew()
 $script:report=[ordered]@{
-    tool='Psych Engine to V-Slice large archive converter'; version='1.0.0'; source=[IO.Path]::GetFileName($inputPath); sourceRoot='';
+    tool='Psych Engine to V-Slice large archive converter'; version='1.1.0'; source=[IO.Path]::GetFileName($inputPath); sourceRoot='';
     sourceEngine='Psych Engine'; target='Friday Night Funkin V-Slice / Polymod';
     sources=@('https://github.com/ShadowMario/FNF-PsychEngine/blob/main/source/backend/Song.hx','https://github.com/ShadowMario/FNF-PsychEngine/blob/main/source/states/editors/content/VSlice.hx','https://github.com/MeguminBOT/FNF-PsychEngine/blob/master/source/backend/SongChart.hx','https://github.com/FunkinCrew/Funkin/blob/main/docs/FNFC-SPEC.md','https://github.com/FunkinCrew/Funkin/blob/main/source/funkin/data/story/level/LevelData.hx');
     counts=[ordered]@{charts=0;notes=0;events=0;audioFiles=0;assetFiles=0;sourceFiles=0;codeFiles=0;shaderFiles=0;standaloneEventFiles=0;standaloneEventsApplied=0;inputEntries=$zip.Entries.Count;inputBytes=(Get-Item -LiteralPath $inputPath).Length;levels=1};
