@@ -166,7 +166,7 @@
       const zip = await JSZip.loadAsync(selected, { checkCRC32: false, createFolders: false });
       const files = Object.values(zip.files).filter((file) => !file.dir);
       const claimedSize = files.reduce((sum, file) => sum + (file._data?.uncompressedSize || 0), 0);
-      if (selected.size > 350 * 1024 * 1024 || claimedSize > 900 * 1024 * 1024) {
+      if (selected.size > 150 * 1024 * 1024 || claimedSize > 400 * 1024 * 1024) {
         throw new Error('Этот архив слишком велик для надёжной обработки в мобильном браузере. Используйте настольную инструкцию из README репозитория.');
       }
       const charts = [];
