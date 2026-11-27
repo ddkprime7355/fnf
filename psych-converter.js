@@ -16,6 +16,10 @@
   const text = (value, fallback = '') => value == null ? fallback : String(value);
   const json = (value) => JSON.stringify(value, null, 2);
   const baseName = (path) => path.split('/').pop().replace(/\.json$/i, '');
+  const safeZipPath = (path) => {
+    const parts = String(path).replace(/\\/g, '/').split('/').filter((part) => part && part !== '.' && part !== '..');
+    return parts.some((part) => part.includes(':')) ? '' : parts.join('/');
+  };
 
   function parseChart(doc) {
     if (!doc || typeof doc !== 'object') return null;
@@ -111,6 +115,9 @@
     }
     const custom = song.difficultyName || song.difficulty;
     if (custom && typeof custom === 'string') return clean(custom);
+    const stem = baseName(path).replace(/-chart$/i, '');
+    const tail = stem.split('-').pop();
+    if (tail && !['json', 'chart', 'notes'].includes(tail.toLowerCase()) && stem.includes('-')) return clean(tail);
     if (Array.isArray(song.difficulties) && song.difficulties.length === 1) return clean(song.difficulties[0]);
     return standard.includes('normal') ? 'normal' : 'normal';
   }
@@ -223,7 +230,11 @@
       for (const file of files) {
         const lower = file.name.toLowerCase();
         if (/\.(lua|hx|hscript|frag|vert)$/i.test(lower)) report.unsupported.push({ file: file.name, reason: 'Скрипт сохранён без перевода; нужен ручной порт на V-Slice.' });
-        if ($('#keep').checked) output.file(`legacy-assets/${file.name}`, file.async('uint8array'));
+        if ($('#keep').checked) {
+          const safePath = safeZipPath(file.name);
+          if (safePath) output.file(`legacy-assets/${safePath}`, file.async('uint8array'));
+          else report.warnings.push(`Пропущен небезопасный путь в исходном ZIP: ${file.name}`);
+        }
         copied++;
         if (copied % 30 === 0) setStatus(`Сохраняю ресурсы… (${copied}/${files.length})`, 20 + Math.round(copied / files.length * 50));
       }
