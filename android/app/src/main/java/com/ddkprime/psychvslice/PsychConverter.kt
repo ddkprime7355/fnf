@@ -25,6 +25,16 @@ internal object PsychConverter {
             ZipFile(temp).use { zip ->
                 val entries = zip.entries().asSequence().toList()
                 val charts = entries.filter { isChartCandidate(it.name) }
+                val eventsByFolder = mutableMapOf<String, JSONArray>()
+                for (eventEntry in entries.filter { it.name.substringAfterLast('/').equals("events.json", true) }) {
+                    try {
+                        val eventDoc = JSONObject(zip.getInputStream(eventEntry).bufferedReader(Charsets.UTF_8).use { it.readText() })
+                        val eventList = eventDoc.optJSONArray("events") ?: eventDoc.optJSONObject("song")?.optJSONArray("events")
+                        if (eventList != null) eventsByFolder[eventEntry.name.substringBeforeLast('/').lowercase()] = eventList
+                    } catch (e: Exception) {
+                        issues += Issue("INVALID_EVENTS", "${eventEntry.name}: ${e.message}", "Исправьте JSON отдельного файла событий; чарт будет конвертирован без него.")
+                    }
+                }
                 for ((i, entry) in charts.withIndex()) {
                     progress("Анализ чарта ${i + 1}/${charts.size}: ${entry.name}")
                     try {
@@ -36,7 +46,7 @@ internal object PsychConverter {
                         }
                         val song = root.optJSONObject("song") ?: root.optJSONObject("metadata")?.let { meta -> JSONObject(raw).apply { keysOf(meta).forEach { put(it, meta.opt(it)) } } } ?: root
                         if (!looksLikePsychChart(root, song)) continue
-                        val chart = convertChart(song, entry.name)
+                        val chart = convertChart(song, entry.name, eventsByFolder[entry.name.substringBeforeLast('/').lowercase()])
                         val id = safeId(song.optString("song").ifBlank { File(entry.name).parentFile?.name ?: "converted-song" })
                         val difficulty = difficulty(entry.name, song)
                         val base = "data/songs/$id/$id-$difficulty-chart.json"
@@ -161,10 +171,12 @@ internal object PsychConverter {
         return false
     }
 
-    private fun convertChart(song: JSONObject, source: String): JSONObject {
+    private fun convertChart(song: JSONObject, source: String, extraEvents: JSONArray? = null): JSONObject {
         val notes = JSONArray(); val events = JSONArray()
         val bpm = song.optDouble("bpm", 100.0).takeIf { it > 0 } ?: 100.0
         val changes = JSONArray().put(JSONObject().put("t", 0).put("bpm", bpm).put("n", 4).put("d", 4).put("bt", JSONArray(listOf(4,4,4,4))))
+        appendPsychEvents(song.optJSONArray("events"), events, changes)
+        appendPsychEvents(extraEvents, events, changes)
         val sections = song.optJSONArray("notes") ?: song.optJSONArray("sections")
         var sectionTime = 0.0; var currentBpm = bpm; var lastMustHit = false
         if (sections != null) for (i in 0 until sections.length()) {
@@ -241,14 +253,54 @@ internal object PsychConverter {
         issues.distinctBy { it.code + it.message }.forEach { appendLine("\n[${it.code}] ${it.message}\nИсправление: ${it.fix}") }
         appendLine("\nВажно: скрипты, кастомные игровые механики и неизвестные расширения не переводятся автоматически. Проверьте их вручную.")
     }
+    private fun appendPsychEvents(source: JSONArray?, output: JSONArray, changes: JSONArray) {
+        if (source == null) return
+        for (i in 0 until source.length()) {
+            val item = source.opt(i)
+            if (item is JSONArray) {
+                val time = item.optDouble(0, 0.0)
+                val actions = item.optJSONArray(1) ?: continue
+                for (j in 0 until actions.length()) {
+                    val action = actions.optJSONArray(j) ?: continue
+                    val name = action.optString(0, "Unknown Event")
+                    val value1 = action.optString(1, "")
+                    val value2 = action.optString(2, "")
+                    val bpm = value1.toDoubleOrNull()
+                    if (name.equals("BPM Change", true) && bpm != null && bpm > 0) {
+                        changes.put(JSONObject().put("t", time).put("bpm", bpm).put("n", 4).put("d", 4).put("bt", JSONArray(listOf(4,4,4,4))))
+                    } else output.put(JSONObject().put("t", time).put("e", name).put("v", JSONObject().put("value1", value1).put("value2", value2)))
+                }
+            } else if (item is JSONObject) {
+                val time = item.optDouble("t", item.optDouble("time", 0.0))
+                val name = item.optString("e", item.optString("name", "Unknown Event"))
+                val rawValues = item.opt("v") ?: item.opt("values")
+                val values = when (rawValues) {
+                    is JSONObject -> rawValues
+                    is JSONArray -> JSONObject().put("value1", rawValues.optString(0, "")).put("value2", rawValues.optString(1, ""))
+                    else -> JSONObject()
+                }
+                val bpmValue = values.optString("value1", "").toDoubleOrNull()
+                if (name.equals("BPM Change", true) && bpmValue != null && bpmValue > 0) {
+                    changes.put(JSONObject().put("t", time).put("bpm", bpmValue).put("n", 4).put("d", 4).put("bt", JSONArray(listOf(4,4,4,4))))
+                } else output.put(JSONObject().put("t", time).put("e", name).put("v", values))
+            }
+        }
+    }
+
+    private fun afterFolder(path: String, folder: String): String? {
+        val parts = path.split('/')
+        val index = parts.indexOfFirst { it.equals(folder, true) }
+        return if (index >= 0 && index + 1 < parts.size) parts.drop(index + 1).joinToString("/") else null
+    }
+
     private fun mapAsset(path: String): String? {
         val p = path.replace('\\','/').removePrefix("./")
         val low = p.lowercase()
         return when {
-            (low.startsWith("songs/") || low.contains("/songs/")) && (low.endsWith(".ogg") || low.endsWith(".mp3")) -> p.substringAfter("songs/").let { "songs/$it" }
-            (low.startsWith("images/") || low.contains("/images/")) && (low.endsWith(".png") || low.endsWith(".xml") || low.endsWith(".txt")) -> p.substringAfter("images/").let { "images/$it" }
-            (low.startsWith("music/") || low.contains("/music/")) && low.endsWith(".ogg") -> p.substringAfter("music/").let { "music/$it" }
-            (low.startsWith("shaders/") || low.contains("/shaders/")) && (low.endsWith(".frag") || low.endsWith(".vert")) -> p.substringAfter("shaders/").let { "shaders/$it" }
+            (low.startsWith("songs/") || low.contains("/songs/")) && (low.endsWith(".ogg") || low.endsWith(".mp3")) -> afterFolder(p, "songs")?.let { "songs/$it" }
+            (low.startsWith("images/") || low.contains("/images/")) && (low.endsWith(".png") || low.endsWith(".xml") || low.endsWith(".txt")) -> afterFolder(p, "images")?.let { "images/$it" }
+            (low.startsWith("music/") || low.contains("/music/")) && low.endsWith(".ogg") -> afterFolder(p, "music")?.let { "music/$it" }
+            (low.startsWith("shaders/") || low.contains("/shaders/")) && (low.endsWith(".frag") || low.endsWith(".vert")) -> afterFolder(p, "shaders")?.let { "shaders/$it" }
             else -> null
         }
     }
