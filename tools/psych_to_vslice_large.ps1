@@ -310,7 +310,7 @@ $script:report=[ordered]@{
     tool='Psych Engine to V-Slice large archive converter'; version='1.0.0'; source=[IO.Path]::GetFileName($inputPath); sourceRoot='';
     sourceEngine='Psych Engine'; target='Friday Night Funkin V-Slice / Polymod';
     sources=@('https://github.com/ShadowMario/FNF-PsychEngine/blob/main/source/backend/Song.hx','https://github.com/ShadowMario/FNF-PsychEngine/blob/main/source/states/editors/content/VSlice.hx','https://github.com/MeguminBOT/FNF-PsychEngine/blob/master/source/backend/SongChart.hx','https://github.com/FunkinCrew/Funkin/blob/main/docs/FNFC-SPEC.md','https://github.com/FunkinCrew/Funkin/blob/main/source/funkin/data/story/level/LevelData.hx');
-    counts=[ordered]@{charts=0;notes=0;events=0;audioFiles=0;sourceFiles=0;standaloneEventFiles=0;standaloneEventsApplied=0;inputEntries=$zip.Entries.Count;inputBytes=(Get-Item -LiteralPath $inputPath).Length;levels=1};
+    counts=[ordered]@{charts=0;notes=0;events=0;audioFiles=0;assetFiles=0;sourceFiles=0;standaloneEventFiles=0;standaloneEventsApplied=0;inputEntries=$zip.Entries.Count;inputBytes=(Get-Item -LiteralPath $inputPath).Length;levels=1};
     songs=[Collections.Generic.List[object]]::new(); warnings=[Collections.Generic.List[string]]::new(); unsupported=[Collections.Generic.List[object]]::new()
 }
 
@@ -422,6 +422,20 @@ try {
         elseif(-not $hasOggInst){$script:report.warnings.Add("${id}: no default Inst.ogg instrumental was found; V-Slice requires one for song playback.")}
     }
 
+    $assetIndex=0
+    foreach($entry in $allEntries){
+        $name=$entry.FullName.Replace('\','/')
+        if($name.StartsWith($script:rootPrefix,[StringComparison]::OrdinalIgnoreCase)){
+            $relative=Get-SafeRelativePath $name.Substring($script:rootPrefix.Length)
+            if($relative -and $relative -match '^(images|sounds|music|fonts|videos|shaders)/'){
+                if(Copy-EntryToFile $entry $relative){$script:report.counts.assetFiles++}
+            }
+        }
+        $assetIndex++
+        if($assetIndex % 1000 -eq 0 -or $assetIndex -eq $allEntries.Count){Write-Progress -Activity 'Copying compatible assets' -Status "$assetIndex / $($allEntries.Count) entries scanned" -PercentComplete ([int](100*$assetIndex/[math]::Max(1,$allEntries.Count)))}
+    }
+    Write-Progress -Activity 'Copying compatible assets' -Completed
+
     if(-not $SkipLegacyAssets){
         $copyIndex=0
         foreach($entry in $allEntries){
@@ -447,7 +461,7 @@ try {
     [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $titlePath)); [IO.File]::WriteAllBytes($titlePath,$pixel)
     Write-Json 'data/levels/converted-songs.json' @{version='1.0.0';name='Converted Songs';titleAsset='storymenu/titles/converted-songs';background='#5145A5';songs=@($songGroups.Keys);visible=$false;props=@()}
     Write-Json '_polymod_meta.json' @{title='Psych to V-Slice converted mod';description='Generated from a Psych Engine mod. Review conversion-report.json for unsupported behavior.';contributors=@(@{name='Psych-to-V-Slice Converter';role='Conversion'});api_version='0.8.0';mod_version='1.0.0';license='See original mod files'}
-    $script:report.warnings.Add('Psych custom events, Lua/HScript, characters, stage logic, note mechanics, and per-difficulty timing/event differences need review or a manual V-Slice port.')
+    $script:report.warnings.Add('Psych custom events, Lua/HScript, character/stage/week JSON definitions, note mechanics, and per-difficulty timing/event differences need review or a manual V-Slice port. Compatible images, sounds, music, fonts, videos, and shaders are copied to active asset paths.')
     $script:report.warnings.Add('V-Slice asset and JSON schemas change. Validate this scaffold in the target game version.')
     Write-Json 'conversion-report.json' $script:report
     $readme=@"
