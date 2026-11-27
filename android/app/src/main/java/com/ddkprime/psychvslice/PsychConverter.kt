@@ -89,7 +89,7 @@ internal object PsychConverter {
                     }
                 }
                 for (entry in entries.filter { it.name.lowercase().endsWith(".json") && it.name !in chartSource }) {
-                    val normalized = entry.name.replace('\\\\', '/').lowercase()
+                    val normalized = entry.name.lowercase()
                     val dataKind = when {
                         normalized.contains("/characters/") || normalized.startsWith("characters/") -> "character"
                         normalized.contains("/stages/") || normalized.startsWith("stages/") -> "stage"
@@ -107,15 +107,15 @@ internal object PsychConverter {
                         val songs = converted.groupBy { it.first.substringAfter("data/songs/").substringBefore('/') }
                         for ((id, files) in songs) {
                             val hasInstOgg = entries.any { entry ->
-                                val p = entry.name.replace('\\\\', '/').lowercase()
+                                val p = entry.name.lowercase()
                                 val songFolder = "songs/$id/"
                                 (p.startsWith(songFolder) || p.contains("/$songFolder")) && p.substringAfterLast('/') == "inst.ogg"
                             }
                             if (!hasInstOgg) {
                                 val hasOtherInst = entries.any { entry ->
-                                    val p = entry.name.replace('\\\\', '/').lowercase()
+                                    val p = entry.name.lowercase()
                                     val songFolder = "songs/$id/"
-                                    (p.startsWith(songFolder) || p.contains("/$songFolder")) && Regex("inst(?:-[a-z0-9_-]+)?\\\\.(mp3|wav|flac)$").containsMatchIn(p.substringAfterLast('/'))
+                                    (p.startsWith(songFolder) || p.contains("/$songFolder")) && Regex("inst(?:-[a-z0-9_-]+)?\\.(mp3|wav|flac)$").containsMatchIn(p.substringAfterLast('/'))
                                 }
                                 issues += Issue("MISSING_INST_OGG", "$id: required V-Slice Inst.ogg was not found.", if (hasOtherInst) "Only another instrumental format was found. Encode the correct source track as OGG Vorbis Inst.ogg." else "Find the correct instrumental track and add it as songs/$id/Inst.ogg.")
                             }
