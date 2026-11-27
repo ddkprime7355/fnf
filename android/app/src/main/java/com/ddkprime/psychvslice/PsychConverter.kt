@@ -245,10 +245,10 @@ internal object PsychConverter {
         val p = path.replace('\\','/').removePrefix("./")
         val low = p.lowercase()
         return when {
-            low.contains("/songs/") && (low.endsWith(".ogg") || low.endsWith(".mp3")) -> p.substringAfter("songs/").let { "songs/$it" }
-            low.contains("/images/") && (low.endsWith(".png") || low.endsWith(".xml") || low.endsWith(".txt")) -> p.substringAfter("images/").let { "images/$it" }
-            low.contains("/music/") && low.endsWith(".ogg") -> p.substringAfter("music/").let { "music/$it" }
-            low.contains("/shaders/") && (low.endsWith(".frag") || low.endsWith(".vert")) -> p.substringAfter("shaders/").let { "shaders/$it" }
+            (low.startsWith("songs/") || low.contains("/songs/")) && (low.endsWith(".ogg") || low.endsWith(".mp3")) -> p.substringAfter("songs/").let { "songs/$it" }
+            (low.startsWith("images/") || low.contains("/images/")) && (low.endsWith(".png") || low.endsWith(".xml") || low.endsWith(".txt")) -> p.substringAfter("images/").let { "images/$it" }
+            (low.startsWith("music/") || low.contains("/music/")) && low.endsWith(".ogg") -> p.substringAfter("music/").let { "music/$it" }
+            (low.startsWith("shaders/") || low.contains("/shaders/")) && (low.endsWith(".frag") || low.endsWith(".vert")) -> p.substringAfter("shaders/").let { "shaders/$it" }
             else -> null
         }
     }
