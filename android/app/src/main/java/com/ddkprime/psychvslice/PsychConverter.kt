@@ -111,7 +111,7 @@ internal object PsychConverter {
         if (!p.endsWith(".json") || p.substringAfterLast('/') == "events.json") return false
         val parts = p.split('/')
         if (parts.any { it in setOf("weeks", "characters", "stages", "levels", "images", "data-characters") }) return false
-        return parts.contains("data") || parts.contains("charts") || p.contains("/charts/")
+        return true // Chart recognition is based on JSON contents, not mod-specific folder conventions.
     }
 
     private fun looksLikePsychChart(root: JSONObject, song: JSONObject): Boolean {
