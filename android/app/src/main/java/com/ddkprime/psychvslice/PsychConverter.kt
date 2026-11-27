@@ -47,8 +47,37 @@ internal object PsychConverter {
                     }
                 }
                 if (chartSource.isEmpty()) issues += Issue("NO_CHARTS", "JSON-файлы найдены, но их содержимое не соответствует распознанным чартам Psych Engine.", "Поддерживаются legacy-секции notes/sectionNotes и Psych strumLines. Если мод использует другую схему, приложите ZIP или JSON чарта для добавления формата.")
-                if (entries.any { it.name.contains("mods/") && (it.name.endsWith(".lua") || it.name.endsWith(".hx")) })
-                    issues += Issue("SCRIPT_NOT_CONVERTED", "Найдены Lua/Haxe-скрипты. Они не запускаются в V-Slice автоматически.", "Перепишите каждую механику под API V-Slice/HScript; исходники оставлены в legacy-assets.")
+                val sourceFiles = entries.filter {
+                    val ext = it.name.substringAfterLast('.', "").lowercase()
+                    ext in setOf("lua", "hx", "hxc", "hscript", "frag", "vert") &&
+                        !it.name.contains("/psychengine/", true) && !it.name.startsWith("PsychEngine/", true)
+                }
+                for (entry in sourceFiles) {
+                    val ext = entry.name.substringAfterLast('.', "").lowercase()
+                    try {
+                        val source = zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        val callbacks = Regex("(?i)\\bfunction\\s+(on[A-Za-z0-9_]+)\\s*\\(").findAll(source).map { it.groupValues[1] }.distinct().sorted().toList()
+                        val apiCalls = Regex("\\b([A-Za-z_][A-Za-z0-9_]*)\\s*\\(").findAll(source).map { it.groupValues[1] }.distinct()
+                            .filter { it.matches(Regex("(?i)(getProperty|setProperty|doTween.*|runTimer|makeLua.*|addLua.*|removeLua.*|playAnim|callMethod.*|createInstance|runHaxeCode|startVideo|setObjectCamera|screenCenter)")) }.sorted().toList()
+                        val uniforms = if (ext == "frag" || ext == "vert") Regex("(?m)^\\s*uniform\\s+\\w+\\s+(\\w+)").findAll(source).map { it.groupValues[1] }.distinct().sorted().toList() else emptyList()
+                        val detail = buildString {
+                            append("${entry.name}: ")
+                            if (callbacks.isNotEmpty()) append("callbacks=${callbacks.joinToString()}; ")
+                            if (apiCalls.isNotEmpty()) append("Psych APIs=${apiCalls.joinToString()}; ")
+                            if (uniforms.isNotEmpty()) append("shader uniforms=${uniforms.joinToString()}; ")
+                            if (callbacks.isEmpty() && apiCalls.isEmpty() && uniforms.isEmpty()) append("no known callbacks/APIs detected; ")
+                            append("исходник сохранён в legacy-assets при включённом сохранении.")
+                        }
+                        issues += Issue(
+                            if (ext == "frag" || ext == "vert") "SHADER_PORT_REVIEW" else "SCRIPT_PORT_REQUIRED",
+                            detail,
+                            if (ext == "frag" || ext == "vert") "Проверьте GLSL/OpenFL uniforms и подключение эффекта в V-Slice. Файл-копия в shaders/ не подключает эффект автоматически."
+                            else "Перепишите поведение как V-Slice .hxc scripted class; callbacks и API Psych Engine не являются совместимыми автоматически."
+                        )
+                    } catch (e: Exception) {
+                        issues += Issue("SOURCE_ANALYSIS_FAILED", "${entry.name}: не удалось проанализировать исходник: ${e.message}", "Исходник сохранён в legacy-assets; проверьте кодировку и формат вручную.")
+                    }
+                }
                 val chartNames = chartSource.toSet()
                 val written = mutableSetOf<String>()
                 resolver.openOutputStream(output)?.use { rawOut ->
@@ -219,6 +248,7 @@ internal object PsychConverter {
             low.contains("/songs/") && (low.endsWith(".ogg") || low.endsWith(".mp3")) -> p.substringAfter("songs/").let { "songs/$it" }
             low.contains("/images/") && (low.endsWith(".png") || low.endsWith(".xml") || low.endsWith(".txt")) -> p.substringAfter("images/").let { "images/$it" }
             low.contains("/music/") && low.endsWith(".ogg") -> p.substringAfter("music/").let { "music/$it" }
+            low.contains("/shaders/") && (low.endsWith(".frag") || low.endsWith(".vert")) -> p.substringAfter("shaders/").let { "shaders/$it" }
             else -> null
         }
     }
