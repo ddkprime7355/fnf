@@ -260,6 +260,7 @@ function Convert-Chart($chart, $meta, [string]$songId, [string]$variant, [string
     if (-not $chart.strumLines) { throw "Missing Codename strumLines in $sourcePath" }
     $noteRows = [Collections.Generic.List[object]]::new()
     $primary = @{ player=$null; opponent=$null; girlfriend=$null }
+    $vocalCharacters = @{ player=[Collections.Generic.List[string]]::new(); opponent=[Collections.Generic.List[string]]::new() }
     $additionalNotes = 0
     $lineIndex = 0
     foreach ($line in $chart.strumLines) {
@@ -269,6 +270,25 @@ function Convert-Chart($chart, $meta, [string]$songId, [string]$variant, [string
         if ($role -eq 'player' -and -not $primary.player) { $primary.player = $char }
         if ($role -eq 'opponent' -and -not $primary.opponent) { $primary.opponent = $char }
         if ($type -eq 2 -and -not $primary.girlfriend -and $line.position -eq 'girlfriend') { $primary.girlfriend = $char }
+        $voiceRole = if ($role -eq 'player') { 'player' } else { 'opponent' }
+        $voiceSuffix = [string]$line.vocalsSuffix
+        if ($char -and $voiceSuffix) {
+            if ($variant) {
+                $variantDash = $voiceSuffix.LastIndexOf('-')
+                if ($variantDash -ge 0 -and (Safe-Id $voiceSuffix.Substring($variantDash + 1)) -eq $variant) { $voiceSuffix = $voiceSuffix.Substring(0, $variantDash) }
+            }
+            $sourceVoicePrefix = "Voices$voiceSuffix"
+            foreach ($voicePath in @($entries.Keys | Where-Object { $_.StartsWith("songs/$songId/song/$sourceVoicePrefix", [StringComparison]::OrdinalIgnoreCase) })) {
+                $voiceStem = [IO.Path]::GetFileNameWithoutExtension($voicePath)
+                $voiceVariant = ''
+                if ($voiceStem.Length -gt $sourceVoicePrefix.Length) {
+                    $remaining = $voiceStem.Substring($sourceVoicePrefix.Length)
+                    if (-not $remaining.StartsWith('-')) { continue }
+                    $voiceVariant = Safe-Id $remaining.Substring(1)
+                }
+                if ($voiceVariant -eq $variant -and -not $vocalCharacters[$voiceRole].Contains($char)) { $vocalCharacters[$voiceRole].Add($char) }
+            }
+        }
         foreach ($note in $line.notes) {
             $id = [int]$note.id
             $side = if ($role -eq 'player') { 0 } else { 4 }
@@ -313,7 +333,7 @@ function Convert-Chart($chart, $meta, [string]$songId, [string]$variant, [string
         notes=@{ $difficulty=$sortedNotes }; events=@($convertedEvents)
         generatedBy='Codename Engine 1.6 to V-Slice converter'
     }
-    return @{ chart=$chartData; metadata=@{ timeChanges=@($timeChanges); characters=$primary; additionalNotes=$additionalNotes; noteCount=$sortedNotes.Count; eventCount=@($convertedEvents).Count; bpmChanges=@($timeChanges).Count-1; stage=[string]$chart.stage } }
+    return @{ chart=$chartData; metadata=@{ timeChanges=@($timeChanges); characters=$primary; vocalCharacters=$vocalCharacters; additionalNotes=$additionalNotes; noteCount=$sortedNotes.Count; eventCount=@($convertedEvents).Count; bpmChanges=@($timeChanges).Count-1; stage=[string]$chart.stage } }
 }
 
 try {
@@ -355,10 +375,11 @@ try {
             $converted = Convert-Chart $chart $meta $songId $variant $difficulty $path
             $key = "$songId|$variant"
             if (-not $songGroups.ContainsKey($key)) {
-                $songGroups[$key] = [ordered]@{ id=$songId; variant=$variant; meta=$meta; charts=[Collections.Generic.List[object]]::new(); stage=$converted.metadata.stage; chars=$converted.metadata.characters; allEvents=[Collections.Generic.List[object]]::new() }
+                $songGroups[$key] = [ordered]@{ id=$songId; variant=$variant; meta=$meta; charts=[Collections.Generic.List[object]]::new(); stage=$converted.metadata.stage; chars=$converted.metadata.characters; vocalCharacters=@{ player=[Collections.Generic.List[string]]::new(); opponent=[Collections.Generic.List[string]]::new() }; allEvents=[Collections.Generic.List[object]]::new() }
             }
             $group = $songGroups[$key]
             $group.charts.Add(@{ difficulty=$difficulty; chart=$converted.chart; metadata=$converted.metadata; source=$path })
+            foreach ($role in @('player','opponent')) { foreach ($characterId in $converted.metadata.vocalCharacters[$role]) { if (-not $group.vocalCharacters[$role].Contains($characterId)) { $group.vocalCharacters[$role].Add($characterId) } } }
             foreach ($event in $converted.chart.events) { $group.allEvents.Add($event) }
             $script:report.converted.charts++
             $script:report.converted.notes += $converted.metadata.noteCount
@@ -390,7 +411,7 @@ try {
         $gf = if ($characters.girlfriend) { $characters.girlfriend } else { 'gf' }
         $metadata = [ordered]@{
             version='2.2.4'; songName=$songName; artist=([string]$credits.SONG -replace ',.*$',''); charter=([string]$credits.CHART -replace ',.*$','')
-            playData=@{ songVariations=@(); difficulties=$difficulties; characters=@{ player=$player; opponent=$opponent; girlfriend=$gf; instrumental=''; altInstrumentals=@(); opponentVocals=@($opponent); playerVocals=@($player) }; stage=$group.stage; noteStyle='funkin'; ratings=@{}; album=$null; previewStart=0; previewEnd=15000 }
+            playData=@{ songVariations=@(); difficulties=$difficulties; characters=@{ player=$player; opponent=$opponent; girlfriend=$gf; instrumental=''; altInstrumentals=@(); opponentVocals=@($group.vocalCharacters.opponent); playerVocals=@($group.vocalCharacters.player) }; stage=$group.stage; noteStyle='funkin'; ratings=@{}; album=$null; previewStart=0; previewEnd=15000 }
             offsets=@{ instrumental=0; altInstrumentals=@{}; vocals=@{}; altVocals=@{} }; looped=$false; generatedBy='Codename Engine 1.6 to V-Slice converter'; timeFormat='ms'; timeChanges=@($first.metadata.timeChanges)
         }
         if (-not $variant) {
@@ -417,7 +438,7 @@ try {
             if ($chartPaths.Count) {
                 try {
                     $c = ConvertFrom-Json -InputObject (Get-EntryText $chartPaths[0])
-                    $line = $c.strumLines | Where-Object { ([string]$_.vocalsSuffix).TrimStart('_','-') -eq $voiceLabel } | Select-Object -First 1
+                    $line = $c.strumLines | Where-Object { ([string]$_.vocalsSuffix).TrimStart('_','-').StartsWith($voiceLabel, [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
                     if ($line -and $line.characters.Count -gt 0) { $targetName="Voices-$($line.characters[0])$variantSuffix$extension" }
                 } catch {}
             }
