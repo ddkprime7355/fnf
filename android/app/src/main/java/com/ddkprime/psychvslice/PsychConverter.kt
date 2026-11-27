@@ -40,7 +40,7 @@ internal object PsychConverter {
                         val id = safeId(song.optString("song").ifBlank { File(entry.name).parentFile?.name ?: "converted-song" })
                         val difficulty = difficulty(entry.name, song)
                         val base = "data/songs/$id/$id-$difficulty-chart.json"
-                        converted += base to chart.toString(2).toByteArray(Charsets.UTF_8)
+                        converted += base to chart.toString(2).orEmpty().toByteArray(Charsets.UTF_8)
                         chartSource += entry.name
                     } catch (e: Exception) {
                         issues += Issue("INVALID_CHART", "${entry.name}: ${e.message ?: "не удалось разобрать JSON"}", "Откройте исходный JSON и исправьте формат или синтаксическую ошибку.")
