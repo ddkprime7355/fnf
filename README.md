@@ -1,21 +1,32 @@
-# Psych → V-Slice mobile converter
+# Psych / Codename Engine → V-Slice converter
 
-Мобильная веб-страница для подготовки модов Friday Night Funkin' Psych Engine к импорту в V-Slice. Открой сайт на телефоне, выбери ZIP-архив мода и скачай результат. Файлы обрабатываются локально в браузере.
+## Phone
 
-## Открыть
+Open the [mobile Psych Engine converter](https://ddkprime7355.github.io/fnf/), choose a ZIP, and convert in the browser. The selected ZIP stays on the device. This page is intended for normal sized mod archives.
 
-После включения GitHub Pages: https://ddkprime7355.github.io/fnf/
+## Large Codename Engine builds (Windows)
 
-Если страница пока недоступна, открой **Settings → Pages**, выбери **GitHub Actions** в качестве источника и дождись завершения workflow **Deploy mobile converter to GitHub Pages**.
+For full multi-gigabyte Windows builds such as Dustin, use [tools/codename_to_vslice.ps1](https://github.com/ddkprime7355/fnf/blob/main/tools/codename_to_vslice.ps1) on Windows PowerShell 7:
 
-## Конвертация
+```powershell
+pwsh -File .\tools\codename_to_vslice.ps1 `
+  -InputZip "C:\Users\you\Downloads\dustin-windows.zip" `
+  -OutputFolder "C:\Users\you\Desktop\dustin-vslice" `
+  -ModFolderInZip "mods/dustin" `
+  -PackageZip "C:\Users\you\Desktop\dustin-vslice.zip"
+```
 
-Вход: ZIP мода Psych Engine. Выход: ZIP с V-Slice путём `data/songs/<id>/<id>-metadata.json` и `<id>-chart.json`, плюс аудио, если оно лежит в `songs/<имя-песни>/`.
+The converter reads ZIP entries directly, converts Codename Engine 1.6 charts, song metadata, BPM/time-signature changes, static XML characters and stages, and week XML to V-Slice JSON. It maps song audio and copies image, font, sound, music, video, and shader assets. The output includes `conversion-report.json`.
 
-Поддерживаются legacy section charts с `sectionNotes` (включая lane ownership через `mustHitSection`) и распознаваемые Psych 1.x strumline/object charts. Для разных чартов песни создаются группы difficulty в одном V-Slice chart-файле. Отчёт `conversion-report.json` перечисляет распознанные чарты и предупреждения. Остальные исходные файлы по умолчанию сохраняются в `legacy-assets/`.
+### What still needs manual porting
 
-## Границы автоконвертации
+Codename Engine Haxe code uses engine-specific APIs and cannot run in V-Slice unchanged. The converter retains source code and unsupported data under `legacy-assets/`, and records custom events and extra strumline notes in the report. Those scripts, custom event handlers, cutscenes, shaders, menu states, and mechanics need to be rewritten against V-Slice APIs before gameplay behavior is complete.
 
-Lua/HScript, кастомные события и механики, characters, stages, story weeks/levels, вокальные дорожки и note types могут требовать ручной адаптации. После конвертации проверь чарт, тайминг BPM, audio и настрой level/week в используемой версии V-Slice. Конвертер не гарантирует, что произвольный Psych-мод станет полностью играбельным автоматически.
+The checked Dustin archive includes 30 charts, 22 static stages, 9 story levels, 146 converted character definitions, and 170 Haxe scripts. Its charts include many additional CPU strumlines and custom events. The produced archive is a V-Slice mod scaffold; test it in the target game and finish the listed logic ports.
 
-ZIP-библиотека загружается с jsDelivr; содержимое выбранного мода не отправляется на сервер.
+## Compatibility notes
+
+- The mobile page is not suitable for the 2 GB Dustin Windows build; browser memory is not enough for reliable ZIP processing on a phone.
+- The PowerShell converter handles a Codename mod folder inside a ZIP. Set `-ModFolderInZip` to its internal path.
+- Psych Engine chart conversions remain available through the mobile page.
+- V-Slice file formats change over time; verify the resulting mod with the version you intend to play.
