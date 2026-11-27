@@ -38,3 +38,4 @@ The checked Dustin archive includes 30 charts, 22 static stages, 9 story levels,
 - [Psych v2 SongChart.hx](https://github.com/MeguminBOT/FNF-PsychEngine/blob/master/source/backend/SongChart.hx): flat note fields, strumline indexes, note flags, and section time signatures.
 - [Official FNF chart specification](https://github.com/FunkinCrew/Funkin/blob/main/docs/FNFC-SPEC.md): metadata, timing changes, chart paths, voice fallback, and song assets.
 - [Official custom-level guide](https://funkincrew.github.io/funkin-modding-docs/02-custom-songs-and-custom-levels/02-03-adding-a-custom-level.html): level JSON and Freeplay discovery.
+- [Official LevelData schema](https://github.com/FunkinCrew/Funkin/blob/main/source/funkin/data/story/level/LevelData.hx): the required non-empty title asset and level defaults.
