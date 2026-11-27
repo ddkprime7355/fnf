@@ -54,3 +54,7 @@ The checked Dustin archive includes 30 charts, 22 static stages, 9 story levels,
 - [Official FNF chart specification](https://github.com/FunkinCrew/Funkin/blob/main/docs/FNFC-SPEC.md): metadata, timing changes, chart paths, voice fallback, and song assets.
 - [Official custom-level guide](https://funkincrew.github.io/funkin-modding-docs/02-custom-songs-and-custom-levels/02-03-adding-a-custom-level.html): level JSON and Freeplay discovery.
 - [Official LevelData schema](https://github.com/FunkinCrew/Funkin/blob/main/source/funkin/data/story/level/LevelData.hx): the required non-empty title asset and level defaults.
+
+## Android APK
+
+Download and install the latest [Psych → V-Slice Android APK](https://github.com/ddkprime7355/fnf/releases/download/android-apk/PsychToVSlice-debug.apk). Android 8.0+ required. The app converts ZIP archives offline and writes an actionable conversion report into the output. See [Android app guide](android/README.md) for compatibility limits and usage.
