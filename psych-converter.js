@@ -235,11 +235,13 @@
     run.disabled = true;
     try {
       if (!window.JSZip) throw new Error('Не загрузилась ZIP-библиотека. Проверьте соединение и перезагрузите страницу.');
+      if (selected.size > 150 * 1024 * 1024) throw new Error('ZIP больше 150 МиБ. Используйте настольный конвертер, чтобы не переполнить память телефона.');
       setStatus('Проверяю архив…', 0);
       const zip = await JSZip.loadAsync(selected, { checkCRC32: false, createFolders: false });
       const files = Object.values(zip.files).filter((file) => !file.dir);
       const claimedSize = files.reduce((sum, file) => sum + (file._data?.uncompressedSize || 0), 0);
-      if (selected.size > 150 * 1024 * 1024 || claimedSize > 400 * 1024 * 1024) {
+      if (files.length > 30000) throw new Error('В архиве больше 30 000 файлов; для телефона это слишком много записей.');
+      if (claimedSize > 400 * 1024 * 1024) {
         throw new Error('Этот архив слишком велик для надёжной обработки в мобильном браузере. Используйте настольную инструкцию из README репозитория.');
       }
       const charts = [];
@@ -324,13 +326,22 @@
           const filename = parts.pop();
           const lower = filename.toLowerCase();
           const target = lower.startsWith('inst') ? filename.replace(/^Inst/i, 'Inst') : filename;
-          output.file(`songs/${record.id}/${target}`, file.async('uint8array'));
+          output.file(`songs/${record.id}/${target}`, file.async('uint8array'), { compression: 'STORE' });
           report.counts.audioFiles++;
           if (/^inst(?:-[a-z0-9_-]+)?\.(ogg|mp3|wav)$/i.test(filename)) hasInstrumental = true;
         }
         if (!hasInstrumental) report.warnings.push(`${record.id}: не найден обязательный Inst-трек; V-Slice не сможет проиграть песню без инструментала.`);
       }
-      output.file('data/levels/converted-songs.json', json({ version: '1.0.0', name: 'Converted Songs', background: '#5145A5', songs: [...songs.keys()], visible: false, props: [] }));
+      // LevelData requires a non-empty title asset even for a hidden Freeplay-only level.
+      const levelTitle = document.createElement('canvas');
+      levelTitle.width = 1;
+      levelTitle.height = 1;
+      const levelContext = levelTitle.getContext('2d');
+      levelContext.fillStyle = '#5145A5';
+      levelContext.fillRect(0, 0, 1, 1);
+      const levelTitleBlob = await new Promise((resolve) => levelTitle.toBlob(resolve, 'image/png'));
+      if (levelTitleBlob) output.file('images/storymenu/titles/converted-songs.png', levelTitleBlob);
+      output.file('data/levels/converted-songs.json', json({ version: '1.0.0', name: 'Converted Songs', titleAsset: 'storymenu/titles/converted-songs', background: '#5145A5', songs: [...songs.keys()], visible: false, props: [] }));
 
       let copied = 0;
       for (const file of files) {
@@ -338,7 +349,7 @@
         if (/\.(lua|hx|hscript|frag|vert)$/i.test(lower)) report.unsupported.push({ file: file.name, reason: 'Скрипт сохранён без перевода; нужен ручной порт на V-Slice.' });
         if ($('#keep').checked) {
           const safePath = safeZipPath(file.name);
-          if (safePath) output.file(`legacy-assets/${safePath}`, file.async('uint8array'));
+          if (safePath) output.file(`legacy-assets/${safePath}`, file.async('uint8array'), { compression: 'STORE' });
           else report.warnings.push(`Пропущен небезопасный путь в исходном ZIP: ${file.name}`);
         }
         copied++;
