@@ -428,23 +428,43 @@ try {
         $fileName = [IO.Path]::GetFileName($path)
         $baseName = [IO.Path]::GetFileNameWithoutExtension($fileName)
         $extension = [IO.Path]::GetExtension($fileName).ToLowerInvariant()
-        $variantSuffix = ''
-        if ($baseName -match '^(Inst|Voices(?:[_-][^-]+)?)-(.+)$') { $variantSuffix = '-' + (Safe-Id $Matches[2]); $baseName = $Matches[1] }
-        if ($baseName -eq 'Inst') { $targetName = "Inst$variantSuffix$extension" }
-        elseif ($baseName -match '^Voices[_-](.+)$') {
-            $voiceLabel = $Matches[1]
-            $targetName = "Voices-$voiceLabel$variantSuffix$extension"
-            $chartPaths = @($entries.Keys | Where-Object { $_ -match "^songs/$([regex]::Escape($songId))/charts/.+\.json$" })
-            if ($chartPaths.Count) {
+        $targetName = $fileName
+        if ($baseName -eq 'Inst') { $targetName = "Inst$extension" }
+        elseif ($baseName.StartsWith('Inst-', [StringComparison]::OrdinalIgnoreCase)) {
+            $instrumentalVariant = Safe-Id $baseName.Substring(5)
+            $targetName = "Inst-$instrumentalVariant$extension"
+        }
+        elseif ($baseName -eq 'Voices') { $targetName = "Voices$extension" }
+        elseif ($baseName.StartsWith('Voices-', [StringComparison]::OrdinalIgnoreCase) -or $baseName.StartsWith('Voices_', [StringComparison]::OrdinalIgnoreCase)) {
+            $chartPrefix = "songs/$songId/charts/"
+            $chartPaths = @($entries.Keys | Where-Object { $_.StartsWith($chartPrefix, [StringComparison]::OrdinalIgnoreCase) -and $_.EndsWith('.json', [StringComparison]::OrdinalIgnoreCase) })
+            $mapped = $false
+            foreach ($chartPath in $chartPaths) {
                 try {
-                    $c = ConvertFrom-Json -InputObject (Get-EntryText $chartPaths[0])
-                    $line = $c.strumLines | Where-Object { ([string]$_.vocalsSuffix).TrimStart('_','-').StartsWith($voiceLabel, [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
-                    if ($line -and $line.characters.Count -gt 0) { $targetName="Voices-$($line.characters[0])$variantSuffix$extension" }
+                    $chart = ConvertFrom-Json -InputObject (Get-EntryText $chartPath)
+                    $line = $chart.strumLines | Where-Object { $lineVoice = 'Voices' + [string]$_.vocalsSuffix; $baseName -ieq $lineVoice } | Select-Object -First 1
+                    if ($line -and $line.characters.Count -gt 0) {
+                        $variantInfo = Get-VariantAndDifficulty $chartPath
+                        $voiceVariant = if ($variantInfo.variant) { "-$($variantInfo.variant)" } else { '' }
+                        $targetName = "Voices-$($line.characters[0])$voiceVariant$extension"
+                        $mapped = $true
+                        break
+                    }
                 } catch {}
             }
+            if (-not $mapped -and $baseName.StartsWith('Voices-', [StringComparison]::OrdinalIgnoreCase)) {
+                $genericVariant = Safe-Id $baseName.Substring(7)
+                foreach ($chartPath in $chartPaths) {
+                    $variantInfo = Get-VariantAndDifficulty $chartPath
+                    if ($variantInfo.variant -and $variantInfo.variant -eq $genericVariant) {
+                        $targetName = "Voices-$genericVariant$extension"
+                        $mapped = $true
+                        break
+                    }
+                }
+            }
+            if (-not $mapped) { $script:report.warnings.Add("Could not map vocal track $path to a CNE strumline; kept its filename.") }
         }
-        elseif ($baseName -eq 'Voices') { $targetName = "Voices$variantSuffix$extension" }
-        else { $targetName = $fileName }
         Copy-Entry $path "songs/$songId/$targetName"
         $script:report.converted.audioFiles++
     }
