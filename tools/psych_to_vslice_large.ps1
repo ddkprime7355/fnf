@@ -105,6 +105,7 @@ function Convert-PsychEventToVSlice($Event) {
     $value1=[string]$Event.v.value1
     $value2=[string]$Event.v.value2
     switch -Regex ($name.Trim().ToLowerInvariant()) {
+        '^(focuscamera|playanimation)$' { return $Event }
         '^play animation$' {
             $target=switch -Regex ($value2.Trim().ToLowerInvariant()) {
                 '^(bf|boyfriend|player)$' {'boyfriend';break}
