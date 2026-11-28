@@ -300,7 +300,7 @@ internal object PsychConverter {
                     val bpm = value1.toDoubleOrNull()
                     if (name.equals("BPM Change", true) && bpm != null && bpm > 0) {
                         changes.put(JSONObject().put("t", time).put("bpm", bpm).put("n", 4).put("d", 4).put("bt", JSONArray(listOf(4,4,4,4))))
-                    } else output.put(JSONObject().put("t", time).put("e", name).put("v", JSONObject().put("value1", value1).put("value2", value2)))
+                    } else appendMappedPsychEvent(name, time, value1, value2, output)
                 }
             } else if (item is JSONObject) {
                 val time = item.optDouble("t", item.optDouble("time", 0.0))
@@ -314,7 +314,43 @@ internal object PsychConverter {
                 val bpmValue = values.optString("value1", "").toDoubleOrNull()
                 if (name.equals("BPM Change", true) && bpmValue != null && bpmValue > 0) {
                     changes.put(JSONObject().put("t", time).put("bpm", bpmValue).put("n", 4).put("d", 4).put("bt", JSONArray(listOf(4,4,4,4))))
-                } else output.put(JSONObject().put("t", time).put("e", name).put("v", values))
+                } else appendMappedPsychEvent(name, time, values.optString("value1", ""), values.optString("value2", ""), output)
+            }
+        }
+    }
+
+    /**
+     * Convert only Psych events with a direct V-Slice equivalent. Unknown event data is
+     * retained verbatim as a named event and reported so a scripted SongEvent can be added.
+     */
+    private fun appendMappedPsychEvent(name: String, time: Double, value1: String, value2: String, output: JSONArray) {
+        when (name.trim().lowercase()) {
+            "play animation" -> {
+                val target = when (value2.trim().lowercase()) {
+                    "bf", "boyfriend", "player" -> "boyfriend"
+                    "dad", "opponent" -> "dad"
+                    "gf", "girlfriend" -> "girlfriend"
+                    else -> value2.trim().ifBlank { "boyfriend" }
+                }
+                output.put(JSONObject().put("t", time).put("e", "PlayAnimation")
+                    .put("v", JSONObject().put("anim", value1).put("target", target).put("force", false)))
+            }
+            "camera follow pos" -> {
+                val x = value1.trim().toDoubleOrNull()
+                val y = value2.trim().toDoubleOrNull()
+                if (x != null && y != null && x.isFinite() && y.isFinite()) {
+                    output.put(JSONObject().put("t", time).put("e", "FocusCamera")
+                        .put("v", JSONObject().put("char", -1).put("x", x).put("y", y).put("ease", "INSTANT")))
+                } else {
+                    output.put(JSONObject().put("t", time).put("e", name)
+                        .put("v", JSONObject().put("value1", value1).put("value2", value2)))
+                    issues += Issue("CAMERA_FOLLOW_RESET_UNMAPPED", "Psych 'Camera Follow Pos' at ${time} ms has empty/non-numeric coordinates; its reset-to-character behavior cannot be inferred safely.", "Set explicit x/y camera coordinates or create a V-Slice FocusCamera event targeting Player/Opponent/Girlfriend.")
+                }
+            }
+            else -> {
+                output.put(JSONObject().put("t", time).put("e", name)
+                    .put("v", JSONObject().put("value1", value1).put("value2", value2)))
+                issues += Issue("SONG_EVENT_PORT_REQUIRED", "Psych event '${name}' at ${time} ms was preserved without behavior translation.", "Check whether V-Slice has a built-in equivalent; otherwise implement a ScriptedSongEvent .hxc and map this event's value1/value2 fields.")
             }
         }
     }
