@@ -50,6 +50,10 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "cmake;3.22.1" > /dev/null
 
+      - name: Run conversion unit tests
+        working-directory: full-converter
+        run: ./gradlew :app:testDebugUnitTest -Pvconverter.modules=app --build-cache
+
       - name: Build optimized Android APK
         working-directory: full-converter
         run: ./gradlew :app:assembleRelease -Pvconverter.modules=app -Pvconverter.abis=arm64-v8a --build-cache
