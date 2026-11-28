@@ -1,10 +1,14 @@
-name: Android converter APK
+name: Full Android converter APK
 
 on:
   push:
     branches: [main]
     paths:
-      - "android/**"
+      - "full-converter"\n      - "full-converter/**"\n      - ".gitmodules"
+      - ".github/workflows/android-apk.yml"
+  pull_request:
+    paths:
+      - "full-converter/**"
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
@@ -12,46 +16,60 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-apk-${{ github.ref }}
+  group: full-android-apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-      - name: Set up Java
+
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.13"
-      - name: Build debug APK
-        working-directory: android
-        run: gradle --no-daemon :app:assembleDebug
-      - name: Rename APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk PsychToVSlice-debug.apk
+          cache-cleanup: on-success
+          add-job-summary: on-failure
+
+      - name: Install Android SDK platform
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "cmake;3.22.1" > /dev/null
+
+      - name: Build optimized Android APK
+        working-directory: full-converter
+        run: ./gradlew :app:assembleRelease -Pvconverter.modules=app -Pvconverter.abis=arm64-v8a --build-cache
+
+      - name: Name APK
+        run: cp full-converter/app/build/outputs/apk/release/*.apk VConverter-Universal.apk
+
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PsychToVSlice-debug
-          path: PsychToVSlice-debug.apk
+          name: VConverter-Universal-Android
+          path: VConverter-Universal.apk
           if-no-files-found: error
           retention-days: 30
-      - name: Publish APK in repository release
+
+      - name: Publish APK to the repository release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           if gh release view android-apk >/dev/null 2>&1; then
-            gh release upload android-apk PsychToVSlice-debug.apk --clobber
+            gh release upload android-apk VConverter-Universal.apk --clobber
           else
-            gh release create android-apk PsychToVSlice-debug.apk \
-              --title "Psych → V-Slice Android APK" \
-              --notes "Automatically built debug APK. Install on Android 8.0+ (API 26). Source is in android/."
+            gh release create android-apk VConverter-Universal.apk \
+              --title "Psych / FNF → V-Slice Android Converter" \
+              --notes "APK built from full-converter/ (MIT-licensed V-Converter source). Android 8.0+, arm64. Review each conversion report; engine-specific behavior can require manual porting."
           fi
+
