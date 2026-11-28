@@ -100,6 +100,37 @@ function Convert-EventList($SourceEvents) {
     return @($result | Sort-Object { $_.t })
 }
 
+function Convert-PsychEventToVSlice($Event) {
+    $name=[string]$Event.e
+    $value1=[string]$Event.v.value1
+    $value2=[string]$Event.v.value2
+    switch -Regex ($name.Trim().ToLowerInvariant()) {
+        '^play animation$' {
+            $target=switch -Regex ($value2.Trim().ToLowerInvariant()) {
+                '^(bf|boyfriend|player)$' {'boyfriend';break}
+                '^(dad|opponent)$' {'dad';break}
+                '^(gf|girlfriend)$' {'girlfriend';break}
+                default {if($value2.Trim()){$value2.Trim()}else{'boyfriend'}}
+            }
+            return @{t=$Event.t;e='PlayAnimation';v=@{anim=$value1;target=$target;force=$false}}
+        }
+        '^camera follow pos$' {
+            $x=0.0;$y=0.0
+            $validX=[double]::TryParse($value1,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$x)
+            $validY=[double]::TryParse($value2,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$y)
+            if($validX -and $validY -and -not [double]::IsInfinity($x) -and -not [double]::IsInfinity($y)){
+                return @{t=$Event.t;e='FocusCamera';v=@{char=-1;x=$x;y=$y;ease='INSTANT'}}
+            }
+            $script:report.unsupported.Add(@{type='song-event';name=$name;time=$Event.t;reason='Psych empty-coordinate camera reset cannot be inferred safely; event data preserved.';suggestedFix='Set explicit coordinates or target Player/Opponent/Girlfriend with a V-Slice FocusCamera event.'})
+            return $Event
+        }
+        default {
+            $script:report.unsupported.Add(@{type='song-event';name=$name;time=$Event.t;reason='Psych event was preserved without behavior translation.';suggestedFix='Use a V-Slice built-in event or implement a ScriptedSongEvent .hxc.'})
+            return $Event
+        }
+    }
+}
+
 function Num($Value, [double]$Fallback = 0) {
     if ($null -eq $Value) { return $Fallback }
     try { $parsed = [double]$Value; if ([double]::IsNaN($parsed) -or [double]::IsInfinity($parsed)) { return $Fallback }; return $parsed } catch { return $Fallback }
@@ -246,7 +277,10 @@ function Convert-Chart($Song, [string]$Format, [string]$Difficulty, [string]$Sou
     }
 
     $retainedEvents=[Collections.Generic.List[object]]::new()
-    foreach($event in $events){ if($event.e -eq 'BPM Change' -and (Num $event.v.value1) -gt 0){$changes.Add(@{t=$event.t;bpm=(Num $event.v.value1);n=4;d=4;bt=@(4,4,4,4)})}else{$retainedEvents.Add($event)} }
+    foreach($event in $events){
+        if($event.e -eq 'BPM Change' -and (Num $event.v.value1) -gt 0){$changes.Add(@{t=$event.t;bpm=(Num $event.v.value1);n=4;d=4;bt=@(4,4,4,4)})}
+        else{$retainedEvents.Add((Convert-PsychEventToVSlice $event))}
+    }
     $changeMap=@{}; foreach($change in ($changes | Sort-Object { $_.t })) { $key=([string]$change.t); if($changeMap.ContainsKey($key)){$merged=@{}+ $changeMap[$key];foreach($k in $change.Keys){$merged[$k]=$change[$k]};$changeMap[$key]=$merged}else{$changeMap[$key]=$change} }
     $sortedChanges=@($changeMap.Values | Sort-Object { $_.t })
     $sortedEvents=@($retainedEvents | Sort-Object { $_.t } | Group-Object { "$($_.t)|$($_.e)|$(ConvertTo-Json -InputObject $_.v -Compress -Depth 20)" } | ForEach-Object { $_.Group[0] })
@@ -331,7 +365,7 @@ if($PackageZip){
 $zip=[IO.Compression.ZipFile]::OpenRead($inputPath)
 $script:timer=[Diagnostics.Stopwatch]::StartNew()
 $script:report=[ordered]@{
-    tool='Psych Engine to V-Slice large archive converter'; version='1.1.0'; source=[IO.Path]::GetFileName($inputPath); sourceRoot='';
+    tool='Psych Engine to V-Slice large archive converter'; version='1.2.0'; source=[IO.Path]::GetFileName($inputPath); sourceRoot='';
     sourceEngine='Psych Engine'; target='Friday Night Funkin V-Slice / Polymod';
     sources=@('https://github.com/ShadowMario/FNF-PsychEngine/blob/main/source/backend/Song.hx','https://github.com/ShadowMario/FNF-PsychEngine/blob/main/source/states/editors/content/VSlice.hx','https://github.com/MeguminBOT/FNF-PsychEngine/blob/master/source/backend/SongChart.hx','https://github.com/FunkinCrew/Funkin/blob/main/docs/FNFC-SPEC.md','https://github.com/FunkinCrew/Funkin/blob/main/source/funkin/data/story/level/LevelData.hx');
     counts=[ordered]@{charts=0;notes=0;events=0;audioFiles=0;assetFiles=0;sourceFiles=0;codeFiles=0;shaderFiles=0;standaloneEventFiles=0;standaloneEventsApplied=0;inputEntries=$zip.Entries.Count;inputBytes=(Get-Item -LiteralPath $inputPath).Length;levels=1};
