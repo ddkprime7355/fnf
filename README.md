@@ -2,7 +2,7 @@
 
 ## Полноценный конвертер
 
-Основной Android-конвертер теперь использует интегрированный [V-Converter](full-converter/README.md) — открытый Kotlin-проект под MIT. Он работает с целыми модами и отдельными элементами: чартами, персонажами, сценами, неделями, Lua/HScript, нотами, событиями и ресурсами. Для Lua-скриптов генерируются V-Slice `.hxc` классы; несовместимые вызовы попадают в отчёт вместо того, чтобы скрываться.
+Основной Android-конвертер теперь использует интегрированный [V-Converter](https://github.com/VConverterCrew/V-Converter/tree/b1e750dc9f66ec2ec0e1e07642b8b5942d3a4781) — открытый Kotlin-проект под MIT. Он работает с целыми модами и отдельными элементами: чартами, персонажами, сценами, неделями, Lua/HScript, нотами, событиями и ресурсами. Для Lua-скриптов генерируются V-Slice `.hxc` классы; несовместимые вызовы попадают в отчёт вместо того, чтобы скрываться.
 
 [Скачать Android APK](https://github.com/ddkprime7355/fnf/releases/download/android-apk/VConverter-Universal.apk) · [Закреплённый исходный проект V-Converter](https://github.com/VConverterCrew/V-Converter/tree/b1e750dc9f66ec2ec0e1e07642b8b5942d3a4781)
 
@@ -20,5 +20,5 @@ APK собирается GitHub Actions из исходников в `full-conve
 
 - [FNF V-Slice source](https://github.com/FunkinCrew/Funkin)
 - [Psych Engine source](https://github.com/ShadowMario/FNF-PsychEngine)
-- [Интегрированный V-Converter и MIT License](full-converter/)
+- [Upstream V-Converter и MIT License](https://github.com/VConverterCrew/V-Converter/tree/b1e750dc9f66ec2ec0e1e07642b8b5942d3a4781)
 
