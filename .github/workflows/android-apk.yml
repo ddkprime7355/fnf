@@ -4,11 +4,15 @@ on:
   push:
     branches: [main]
     paths:
-      - "full-converter"\n      - "full-converter/**"\n      - ".gitmodules"
+      - "full-converter"
+      - "full-converter/**"
+      - ".gitmodules"
       - ".github/workflows/android-apk.yml"
   pull_request:
     paths:
+      - "full-converter"
       - "full-converter/**"
+      - ".gitmodules"
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
@@ -24,8 +28,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Check out source
+      - name: Check out source and converter
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -70,6 +76,5 @@ jobs:
           else
             gh release create android-apk VConverter-Universal.apk \
               --title "Psych / FNF → V-Slice Android Converter" \
-              --notes "APK built from full-converter/ (MIT-licensed V-Converter source). Android 8.0+, arm64. Review each conversion report; engine-specific behavior can require manual porting."
+              --notes "APK built from the MIT-licensed V-Converter source. Android 8.0+, arm64. Review each conversion report; engine-specific behavior can require manual porting."
           fi
-
