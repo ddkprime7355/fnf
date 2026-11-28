@@ -1,0 +1,3 @@
+[submodule "full-converter"]
+	path = full-converter
+	url = https://github.com/VConverterCrew/V-Converter.git
