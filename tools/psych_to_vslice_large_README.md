@@ -25,7 +25,7 @@ pwsh -File .\tools\psych_to_vslice_large.ps1 `
 
 - Psych section charts с `sectionNotes`, включая lane ownership, sustain, старые числовые note types, отрицательные lanes-события и FocusCamera при смене стороны секции.
 - Psych 1.x `strumLines` и распознаваемые Psych v2 плоские ноты с `strumlines`, индексом линии и секциями времени.
-- BPM/time-signature changes, inline events и отдельные `events.json`.
+- BPM/time-signature changes, inline events и отдельные `events.json`; `Play Animation` и `Camera Follow Pos` с явными координатами переводятся в V-Slice `PlayAnimation`/`FocusCamera`.
 - Песенные `Inst`/`Voices` копируются в активные V-Slice `songs/<id>/`; изображения, звуки, музыка, шрифты, видео и шейдеры копируются в одноимённые активные asset-папки.
 - Остальные оригиналы сохраняются под `legacy-assets/`.
 - Создаётся скрытый Story Mode level, чтобы песни были доступны в Freeplay.
@@ -34,7 +34,7 @@ pwsh -File .\tools\psych_to_vslice_large.ps1 `
 
 ## Что проверить вручную
 
-V-Slice требует OGG Vorbis `Inst.ogg`; если исходник содержит другой формат или только вариационный инструментал, отчёт предупредит. Поведение Lua/HScript, custom events/note types, character/stage/week JSON, изменения скорости/клавиш и отличия таймингов между сложностями не становятся V-Slice-логикой автоматически. Исходники сохранены для ручного порта. Откройте результат в целевой версии FNF и проверьте чарт, level, аудио и ресурсы.
+V-Slice требует OGG Vorbis `Inst.ogg`; если исходник содержит другой формат или только вариационный инструментал, отчёт предупредит. Пустой `Camera Follow Pos` (сброс слежения), неизвестные/custom events, Lua/HScript, custom note types, character/stage/week JSON, изменения скорости/клавиш и отличия таймингов между сложностями требуют проверки или ручного порта. Отчёт перечисляет неподдержанные события и скриптовые вызовы. Исходники сохранены для ручного порта. Откройте результат в целевой версии FNF и проверьте чарт, level, аудио и ресурсы.
 
 Этот файл не конвертирует Codename Engine чарт-формат. Для сборок вроде Dustin используйте `tools/codename_to_vslice.ps1`.
 
