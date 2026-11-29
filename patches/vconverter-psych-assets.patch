@@ -1,0 +1,172 @@
+diff --git a/source/shared/com/vconvertercrew/vconverter/convert/mod/ModConverter.kt b/source/shared/com/vconvertercrew/vconverter/convert/mod/ModConverter.kt
+index 2dbdf93..903bc89 100644
+--- a/source/shared/com/vconvertercrew/vconverter/convert/mod/ModConverter.kt
++++ b/source/shared/com/vconvertercrew/vconverter/convert/mod/ModConverter.kt
+@@ -26,6 +26,9 @@ import com.vconvertercrew.vconverter.convert.script.ScriptSource
+ import com.vconvertercrew.vconverter.core.json.value
+ import com.vconvertercrew.vconverter.convert.stage.LuaStageExtractor
+ import com.vconvertercrew.vconverter.convert.stage.PsychStageParser
++import com.vconvertercrew.vconverter.convert.stage.PsychStage
++import com.vconvertercrew.vconverter.convert.stage.PsychStageObject
++import com.vconvertercrew.vconverter.convert.stage.PsychPoint
+ import com.vconvertercrew.vconverter.convert.stage.PsychToVSliceStage
+ import com.vconvertercrew.vconverter.convert.stage.StageSource
+ import com.vconvertercrew.vconverter.convert.week.PsychMenuCharacter
+@@ -153,6 +156,17 @@ class ModConverter(
+             step("Stage $id")
+             try {
+                 var stage = if (path != null) PsychStageParser.parse(files.readText(path)) else LuaStageExtractor.defaultStage()
++                if (stage.objects == null) {
++                    val recovered = inferBundledStageArt(id)
++                    if (recovered.isNotEmpty()) {
++                        stage = stage.copy(objects = recovered)
++                        report.section(
++                            "Stage $id · recovered image layers",
++                            recovered.filter { it.type == "sprite" }.map { "${it.name}: images/${it.image}.png" } +
++                                "Layer positions and scale are estimates because this mod has no stage-object JSON/script. Review this scene in V-Slice."
++                        )
++                    }
++                }
+                 luaStages[id]?.takeIf { !luaSlice }?.let { lua ->
+                     val props = LuaStageExtractor.extract(files.readText(lua), stage.objectNames)
+                     stage = LuaStageExtractor.merge(stage, props)
+@@ -177,6 +191,64 @@ class ModConverter(
+         return ids
+     }
+ 
++    /**
++     * Recover visible static art from common bundled Psych build layouts. A packaged game
++     * can contain its stage artwork outside the stage JSON, leaving V-Slice with an empty
++     * scene. These rules only run when the source stage has no object list.
++     */
++    private fun inferBundledStageArt(id: String): List<PsychStageObject> {
++        val available = scan.assets.map(scan::relative).filter { it.endsWith(".png", ignoreCase = true) }
++        val lower = available.associateBy { it.lowercase() }
++        fun path(file: String): String? = lower[file.lowercase()]
++        fun sprite(name: String, file: String, x: Double, y: Double, scale: Double, scroll: Double = 1.0): PsychStageObject? {
++            val image = path("images/$file") ?: return null
++            return PsychStageObject(
++                type = "sprite", name = name, image = image.removePrefix("images/").removeSuffix(".png"),
++                x = x, y = y, scale = PsychPoint(scale, scale), scroll = PsychPoint(scroll, scroll),
++                alpha = 1.0, angle = 0.0, color = "FFFFFF", antialiasing = true,
++                flipX = false, flipY = false, filters = PsychStageParser.FILTER_LOW_QUALITY or PsychStageParser.FILTER_HIGH_QUALITY,
++                animations = emptyList(), firstAnimation = ""
++            )
++        }
++        fun marker(type: String) = PsychStageObject(
++            type = type, name = type, image = "", x = 0.0, y = 0.0, scale = PsychPoint(1.0, 1.0),
++            scroll = PsychPoint(1.0, 1.0), alpha = 1.0, angle = 0.0, color = "FFFFFF",
++            antialiasing = true, flipX = false, flipY = false,
++            filters = PsychStageParser.FILTER_LOW_QUALITY or PsychStageParser.FILTER_HIGH_QUALITY,
++            animations = emptyList(), firstAnimation = ""
++        )
++
++        val behind = mutableListOf<PsychStageObject>()
++        val front = mutableListOf<PsychStageObject>()
++        when (id.lowercase()) {
++            "dustswap-bar" -> {
++                sprite("homiecide-main", "dustin/Backgrounds/dustswap/Homiecide/Main.png", 0.0, 0.0, 0.5, 0.8)?.let(behind::add)
++                sprite("homiecide-overlay", "dustin/Backgrounds/dustswap/Homiecide/Overlay.png", 0.0, 0.0, 0.5)?.let(front::add)
++            }
++            "kinemorto-papyrus" -> {
++                listOf("back" to 0.65, "trees" to 0.8, "cliff" to 0.95).forEach { (file, scroll) ->
++                    sprite("kinemorto-$file", "dustin/Backgrounds/kinemorto/Papyrus/$file.png", -80.0, -45.0, 0.75, scroll)?.let(behind::add)
++                }
++                sprite("kinemorto-front", "dustin/Backgrounds/kinemorto/Papyrus/front.png", -80.0, -45.0, 0.75)?.let(front::add)
++            }
++            "kinemorto-sans" -> {
++                listOf("back" to 0.65, "cliff" to 0.95, "smoke" to 0.9).forEach { (file, scroll) ->
++                    sprite("kinemorto-$file", "dustin/Backgrounds/kinemorto/Sans/$file.png", -80.0, -45.0, 0.75, scroll)?.let(behind::add)
++                }
++                sprite("kinemorto-front", "dustin/Backgrounds/kinemorto/Sans/front.png", -80.0, -45.0, 0.75)?.let(front::add)
++            }
++            "forest-perseverance" -> {
++                listOf("backestforest" to 0.55, "backforest" to 0.75).forEach { (file, scroll) ->
++                    sprite("perseverance-$file", "dustin/Backgrounds/perseverance/forest/$file.png", -20.0, -20.0, 0.625, scroll)?.let(behind::add)
++                }
++                sprite("perseverance-forest-front", "dustin/Backgrounds/perseverance/forest/front.png", -20.0, -20.0, 0.625)?.let(front::add)
++            }
++            else -> return emptyList()
++        }
++        if (behind.isEmpty()) return emptyList()
++        return behind + listOf(marker("gfGroup"), marker("dadGroup"), marker("boyfriendGroup")) + front
++    }
++
+     private val atlasCache = HashMap<String, SparrowAtlas?>()
+     private val pixelStages = HashSet<String>()
+     private val noteStyles = HashMap<String, String?>()
+diff --git a/source/shared/com/vconvertercrew/vconverter/convert/mod/ModScanner.kt b/source/shared/com/vconvertercrew/vconverter/convert/mod/ModScanner.kt
+index 73b9046..94bc5fd 100644
+--- a/source/shared/com/vconvertercrew/vconverter/convert/mod/ModScanner.kt
++++ b/source/shared/com/vconvertercrew/vconverter/convert/mod/ModScanner.kt
+@@ -36,6 +36,16 @@ object PsychLayout {
+         if (!rel.startsWith("assets/", ignoreCase = true)) return rel
+         var rest = rel.substring("assets/".length)
+         while (rest.contains('/') && libraries.matches(rest.substringBefore('/'))) rest = rest.substringAfter('/')
++        // Some Psych Engine builds put their mod resources under a custom namespace,
++        // for example assets/dustin/images/... instead of assets/shared/images/....
++        // Keep that namespace under the V-Slice asset root to avoid path collisions.
++        val first = rest.substringBefore('/').lowercase()
++        val second = rest.substringAfter('/', "").substringBefore('/').lowercase()
++        if (first !in ModScanner.assetFolders && second in ModScanner.assetFolders) {
++            val namespace = rest.substringBefore('/')
++            val remainder = rest.substringAfter("$namespace/").substringAfter('/')
++            rest = "$second/$namespace/$remainder"
++        }
+         return rest
+     }
+ 
+diff --git a/source/shared/com/vconvertercrew/vconverter/views/converter/FunkinModMenu.kt b/source/shared/com/vconvertercrew/vconverter/views/converter/FunkinModMenu.kt
+index a87c1a3..11eb916 100644
+--- a/source/shared/com/vconvertercrew/vconverter/views/converter/FunkinModMenu.kt
++++ b/source/shared/com/vconvertercrew/vconverter/views/converter/FunkinModMenu.kt
+@@ -162,8 +162,8 @@ fun FunkinModMenu(spec: ModMenuSpec, art: ConverterArt, modifier: Modifier = Mod
+     val report = spec.report
+     val sections = report?.sections.orEmpty()
+     val items = buildList {
+-        spec.onOpenFolder?.let { add(ModItem("Open Mod Folder", "Pick the ${spec.source} mod's folder.", "face", !spec.busy, run = it)) }
+-        add(ModItem("Open Archive", "Pick a .zip, .rar or .7z. The mod can sit inside subfolders, it is found automatically.", "face", !spec.busy, run = spec.onOpenArchive))
++        spec.onOpenFolder?.let { add(ModItem("Select Mod Folder", "Choose the ${spec.source} mod folder to scan.", "face", !spec.busy, run = it)) }
++        add(ModItem("Select Mod Archive", "Choose a .zip, .rar or .7z. Nested mod folders are detected automatically.", "face", !spec.busy, run = spec.onOpenArchive))
+         gameBanana?.let { banana -> add(ModItem("GameBanana", "Browse Friday Night Funkin' mods on GameBanana; one click downloads a mod and opens it here.", "bf", !spec.busy, run = { banana.show() })) }
+         if (spec.songs.isNotEmpty()) {
+             val index = song.coerceIn(0, spec.songs.size - 1)
+@@ -177,14 +177,14 @@ fun FunkinModMenu(spec: ModMenuSpec, art: ConverterArt, modifier: Modifier = Mod
+             ))
+         }
+         if (loaded) add(ModItem("Mod Info", "Title, description and author. ${spec.info.note}", "gf", !spec.busy, run = { infoOpen = true }))
+-        spec.onInstall?.let { add(ModItem(spec.installLabel, "Converts the mod and writes its folder into the ${spec.target} mods folder you pick.", "bf", canWrite, run = it)) }
+-        spec.onSaveZip?.let { add(ModItem(spec.zipLabel, "Converts the mod into one .zip that holds its folder.", "pico", canWrite, run = it)) }
++        spec.onInstall?.let { add(ModItem(spec.installLabel, "Convert this mod, then choose a ${spec.target} mods folder. Review the Report for missing or manual items.", "bf", canWrite, run = it)) }
++        spec.onSaveZip?.let { add(ModItem(spec.zipLabel, "Convert this mod and save the result as one ${spec.target} ZIP. Review the Report after conversion.", "pico", canWrite, run = it)) }
+         if (spec.busy && spec.onCancel != null) add(ModItem(if (spec.cancelling) "Cancelling..." else "Cancel", "Stops the conversion.", "face", !spec.cancelling, run = spec.onCancel))
+         if (report != null && !spec.busy) {
+             val current = sections.getOrNull(section.coerceIn(0, max(0, sections.size - 1)))
+             add(ModItem(
+-                "Report",
+-                if (sections.isEmpty()) "What the conversion did." else "LEFT / RIGHT pick a part of the report${current?.let { ": ${it.title}" } ?: ""}.",
++                "Conversion Report",
++                if (sections.isEmpty()) "See what converted, what was skipped, and which items need manual work." else "LEFT / RIGHT switch report sections${current?.let { ": ${it.title}" } ?: ""}.",
+                 "gf",
+                 true,
+                 cycle = if (sections.size > 1) { by -> section = wrapIndex(section, by, sections.size) } else null,
+@@ -360,6 +360,9 @@ fun FunkinModMenu(spec: ModMenuSpec, art: ConverterArt, modifier: Modifier = Mod
+             Text("${spec.source} to ${spec.target}".uppercase(), style = small.copy(color = spec.accent))
+             if (spec.modName == null) {
+                 Text("OPEN A ${spec.source.uppercase()} MOD", style = small)
++                Text("1. Select a folder or archive", style = small.copy(color = Color(0xFFDADADA)))
++                Text("2. Convert and save ZIP or install", style = small.copy(color = Color(0xFFDADADA)))
++                Text("3. Read the Conversion Report", style = small.copy(color = Color(0xFFFFD166)))
+             } else {
+                 Text(spec.info.title.ifBlank { spec.modName }, style = small.copy(fontWeight = FontWeight.Bold))
+                 if (spec.info.title.isNotBlank() && spec.info.title != spec.modName) Text(spec.modName, style = small.copy(color = Color(0xFFBDBDBD)))
+@@ -405,7 +408,7 @@ fun FunkinModMenu(spec: ModMenuSpec, art: ConverterArt, modifier: Modifier = Mod
+             } else if (spec.status != null) {
+                 Column(panel, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                     Text(spec.status, color = if (spec.statusError) Color(0xFFFF6B6B) else Color(0xFF8CFF8C), fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 6)
+-                    if (report != null && report.warnings.isNotEmpty()) Text("${report.warnings.size} WARNING(S) · SELECT REPORT TO READ THEM", style = line.copy(color = Color(0xFFFFD166), fontWeight = FontWeight.Bold))
++                    if (report != null && report.warnings.isNotEmpty()) Text("${report.warnings.size} WARNING(S) · SELECT CONVERSION REPORT", style = line.copy(color = Color(0xFFFFD166), fontWeight = FontWeight.Bold))
+                 }
+             }
+         }
+
